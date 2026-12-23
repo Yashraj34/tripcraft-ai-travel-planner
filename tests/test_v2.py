@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage
 from itinerary import ItineraryRequest,build_itinerary
 from rag import get_retrieval,semantic_index
 from telemetry import RateLimiter
-from agent import chat, estimate, invoke_model
+from agent import chat, estimate, invoke_model, ModelFailure
 from guardrails import check_output
 from tools_core import TripRequest,compute
 from mcp_client import connect,call
@@ -92,7 +92,7 @@ def test_agent_invalid_then_recover():
     m=FakeModel([tool("compute_trip_cost",ARGS|{"people":0}),AIMessage(content="Please specify travellers.")])
     r=asyncio.run(chat("Estimate Goa",model=m,semantic=False))
     assert r.trace[0]["status"]=="error" and not r.estimates
-    assert r.status=="ok"
+    assert r.status=="error"
 
 def test_agent_itinerary_call():
     m=FakeModel([tool("plan_itinerary",{"place":"Goa","nights":3}),AIMessage(content="Here is your sample plan.")])
@@ -127,8 +127,9 @@ def test_no_retry_on_bad_request():
             self.count+=1
             raise ValueError("bad")
     model=Model()
-    with pytest.raises(ValueError):
+    with pytest.raises(ModelFailure) as exc:
         asyncio.run(invoke_model(model,[]))
+    assert exc.value.attempts==1
     assert model.count==1
 
 def test_model_failure_is_safe():

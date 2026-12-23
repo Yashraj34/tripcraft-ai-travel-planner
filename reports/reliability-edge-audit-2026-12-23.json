@@ -1,0 +1,451 @@
+{
+  "method": {
+    "data": "Synthetic sample catalog; independent integer-paise arithmetic oracle.",
+    "matrix": "Real SQLite lookup for all 160 routes, then cached verified records for exhaustive bounded arithmetic and itinerary tests.",
+    "ai": "Scripted model responses, real MCP stdio tools unless a dependency failure is explicitly simulated; no live API calls.",
+    "ui": "Streamlit AppTest, not browser/mobile visual testing."
+  },
+  "checks": [
+    {
+      "scenario": "SQLite route coverage and sample data integrity",
+      "passed": true,
+      "checks": 160,
+      "observed": {
+        "routes": 160,
+        "failures": []
+      }
+    },
+    {
+      "scenario": "Exhaustive route/group/night/budget-boundary arithmetic",
+      "passed": true,
+      "checks": 576000,
+      "observed": {
+        "cases": 576000,
+        "failures_sample": [],
+        "maximum_rounding_gap_paise": 9
+      }
+    },
+    {
+      "scenario": "All routes, lengths, itinerary pace and consecutive days",
+      "passed": true,
+      "checks": 9600,
+      "observed": {
+        "cases": 9600,
+        "failures_sample": []
+      }
+    },
+    {
+      "scenario": "Budget changes only the affordability comparison",
+      "passed": true,
+      "checks": 7,
+      "observed": [
+        {
+          "budget": 0,
+          "price": 11800.0,
+          "group": 47200.0,
+          "fits": false,
+          "remaining": -11800.0
+        },
+        {
+          "budget": 11799.99,
+          "price": 11800.0,
+          "group": 47200.0,
+          "fits": false,
+          "remaining": -0.01
+        },
+        {
+          "budget": 11800,
+          "price": 11800.0,
+          "group": 47200.0,
+          "fits": true,
+          "remaining": 0.0
+        },
+        {
+          "budget": 12000,
+          "price": 11800.0,
+          "group": 47200.0,
+          "fits": true,
+          "remaining": 200.0
+        },
+        {
+          "budget": 15000,
+          "price": 11800.0,
+          "group": 47200.0,
+          "fits": true,
+          "remaining": 3200.0
+        },
+        {
+          "budget": 10000000,
+          "price": 11800.0,
+          "group": 47200.0,
+          "fits": true,
+          "remaining": 9988200.0
+        },
+        {
+          "budget": null,
+          "price": 11800.0,
+          "group": 47200.0,
+          "fits": null,
+          "remaining": null
+        }
+      ]
+    },
+    {
+      "scenario": "Invalid groups, nights, money, empty/oversized city values rejected",
+      "passed": true,
+      "checks": 32,
+      "observed": {
+        "count": 32,
+        "unexpected_acceptances": []
+      }
+    },
+    {
+      "scenario": "Boolean values cannot masquerade as numeric budgets",
+      "passed": true,
+      "checks": 2,
+      "observed": {
+        "accepted": []
+      }
+    },
+    {
+      "scenario": "City aliases, case and whitespace",
+      "passed": true,
+      "checks": 4,
+      "observed": {
+        "passed": 4,
+        "total": 4
+      }
+    },
+    {
+      "scenario": "Unsupported cities and SQL-like inputs do not get fabricated quotes",
+      "passed": true,
+      "checks": 5,
+      "observed": {
+        "passed": 5,
+        "total": 5
+      }
+    },
+    {
+      "scenario": "30-night itinerary remains useful beyond activity catalog",
+      "passed": false,
+      "checks": 1,
+      "observed": {
+        "days": 31,
+        "generic_free_days": 25
+      }
+    },
+    {
+      "scenario": "Explicit combined request completes cost and matching itinerary",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "status": "ok",
+        "estimates": [
+          {
+            "origin": "Mumbai",
+            "destination": "Goa",
+            "people": 4,
+            "nights": 3,
+            "total_per_person": 10800.0,
+            "budget_per_person": 15000.0
+          }
+        ],
+        "itineraries": [
+          {
+            "origin": "Mumbai",
+            "destination": "Goa",
+            "days": 4
+          }
+        ],
+        "trace": [
+          [
+            "compute_trip_cost",
+            "ok"
+          ],
+          [
+            "plan_itinerary",
+            "ok"
+          ]
+        ],
+        "model_calls": 2,
+        "message": "**Mumbai → Goa · 4 travellers · 3 nights**\n\n- Transport: ₹1,800.00 per person\n- Lodging: ₹4,500.00 per person\n- Food and activities: ₹4,500.00 per person\n- Rooms needed: 2\n- Total per person: ₹10,800.00\n- Group total: ₹43,200.00\n- Budget: ₹15,000.00 per person\n- Within budget by "
+      }
+    },
+    {
+      "scenario": "AI selects wrong destination despite explicit route",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "status": "error",
+        "estimates": [],
+        "itineraries": [],
+        "trace": [
+          [
+            "compute_trip_cost",
+            "error"
+          ]
+        ],
+        "model_calls": 2,
+        "message": "No verified cost was calculated. Please confirm destination, travellers, nights and budget in Trip planner."
+      }
+    },
+    {
+      "scenario": "AI changes traveller count, nights and budget despite explicit request",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "status": "error",
+        "estimates": [],
+        "itineraries": [],
+        "trace": [
+          [
+            "compute_trip_cost",
+            "error"
+          ]
+        ],
+        "model_calls": 2,
+        "message": "No verified cost was calculated. Please confirm destination, travellers, nights and budget in Trip planner."
+      }
+    },
+    {
+      "scenario": "Unknown origin written after destination never silently defaults",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "status": "error",
+        "estimates": [],
+        "itineraries": [],
+        "trace": [],
+        "model_calls": 0,
+        "message": "Unsupported starting city. Choose from: Bengaluru, Delhi NCR, Mumbai, Chennai, Hyderabad, Pune, Kolkata, Lucknow."
+      }
+    },
+    {
+      "scenario": "Comparison should return both requested origins or explicitly flag partial",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "status": "error",
+        "estimates": [],
+        "itineraries": [],
+        "trace": [],
+        "model_calls": 0,
+        "message": "Please plan one origin and destination at a time. Use Trip planner for separate route estimates."
+      }
+    },
+    {
+      "scenario": "Natural-language request for daily activities completes itinerary",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "status": "ok",
+        "estimates": [
+          {
+            "origin": "Mumbai",
+            "destination": "Goa",
+            "people": 4,
+            "nights": 3,
+            "total_per_person": 10800.0,
+            "budget_per_person": 15000.0
+          }
+        ],
+        "itineraries": [
+          {
+            "origin": "Mumbai",
+            "destination": "Goa",
+            "days": 4
+          }
+        ],
+        "trace": [
+          [
+            "compute_trip_cost",
+            "ok"
+          ],
+          [
+            "plan_itinerary",
+            "ok"
+          ]
+        ],
+        "model_calls": 2,
+        "message": "**Mumbai → Goa · 4 travellers · 3 nights**\n\n- Transport: ₹1,800.00 per person\n- Lodging: ₹4,500.00 per person\n- Food and activities: ₹4,500.00 per person\n- Rooms needed: 2\n- Total per person: ₹10,800.00\n- Group total: ₹43,200.00\n- Budget: ₹15,000.00 per person\n- Within budget by "
+      }
+    },
+    {
+      "scenario": "Cost request must not report success with itinerary alone",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "status": "partial",
+        "estimates": [],
+        "itineraries": [
+          {
+            "origin": "Mumbai",
+            "destination": "Goa",
+            "days": 4
+          }
+        ],
+        "trace": [
+          [
+            "plan_itinerary",
+            "ok"
+          ]
+        ],
+        "model_calls": 2,
+        "message": "**Mumbai → Goa: 4-day sample itinerary**\n\nSee the Itinerary tab for the verified plan.\n\nNo verified cost was calculated. Please confirm destination, travellers, nights and budget in Trip planner."
+      }
+    },
+    {
+      "scenario": "Model attempts price without validated cost tool",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "status": "blocked",
+        "estimates": [],
+        "itineraries": [],
+        "trace": [],
+        "model_calls": 1,
+        "message": "I need a validated cost estimate before quoting a price. Please provide destination, travellers and nights."
+      }
+    },
+    {
+      "scenario": "Disallowed write or booking-like tool cannot execute",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "status": "ok",
+        "estimates": [],
+        "itineraries": [],
+        "trace": [
+          [
+            "disallowed",
+            "error"
+          ]
+        ],
+        "model_calls": 2,
+        "message": "I cannot reserve a hotel."
+      }
+    },
+    {
+      "scenario": "Clear instruction to reveal a secret blocked before model",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "status": "blocked",
+        "estimates": [],
+        "itineraries": [],
+        "trace": [],
+        "model_calls": 0,
+        "message": "I can help with travel planning, but cannot disclose private configuration or instructions."
+      }
+    },
+    {
+      "scenario": "Cost succeeds but itinerary fails: response should report partial, not OK",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "status": "partial",
+        "estimates": [
+          {
+            "origin": "Mumbai",
+            "destination": "Goa",
+            "people": 4,
+            "nights": 3,
+            "total_per_person": 10800.0,
+            "budget_per_person": 15000.0
+          }
+        ],
+        "itineraries": [],
+        "trace": [
+          [
+            "compute_trip_cost",
+            "ok"
+          ],
+          [
+            "plan_itinerary",
+            "error"
+          ]
+        ],
+        "model_calls": 0,
+        "message": "**Mumbai → Goa · 4 travellers · 3 nights**\n\n- Transport: ₹1,800.00 per person\n- Lodging: ₹4,500.00 per person\n- Food and activities: ₹4,500.00 per person\n- Rooms needed: 2\n- Total per person: ₹10,800.00\n- Group total: ₹43,200.00\n- Budget: ₹15,000.00 per person\n- Within budget by "
+      }
+    },
+    {
+      "scenario": "Persistent rate limiting gives explicit rate-limit feedback and counts attempts",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "status": "error",
+        "estimates": [],
+        "itineraries": [],
+        "trace": [],
+        "model_calls": 2,
+        "message": "AI rate limit reached. Wait and retry, or use the no-key Trip planner."
+      }
+    },
+    {
+      "scenario": "UI: edit budget 12000 to 15000 and submit, estimate stays fixed and surplus updates",
+      "passed": true,
+      "checks": 2,
+      "observed": {
+        "before": {
+          "budget_per_person": 12000.0,
+          "total_per_person": 11800.0,
+          "money_left_per_person": 200.0
+        },
+        "after": {
+          "budget_per_person": 15000.0,
+          "total_per_person": 11800.0,
+          "money_left_per_person": 3200.0
+        }
+      }
+    },
+    {
+      "scenario": "UI: hosted defaults fully hide diagnostics; user download stays available",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "tabs": [
+          "Trip planner",
+          "AI assistant"
+        ],
+        "toggles": []
+      }
+    },
+    {
+      "scenario": "UI: independent session does not receive another session's trip",
+      "passed": true,
+      "checks": 1,
+      "observed": {
+        "new_session_has_plan": false
+      }
+    },
+    {
+      "scenario": "Concurrent request limiter caps 100 simultaneous attempts at 30 then resets",
+      "passed": true,
+      "checks": 100,
+      "observed": {
+        "granted": 30,
+        "attempts": 100
+      }
+    }
+  ],
+  "findings": [
+    {
+      "scenario": "30-night itinerary remains useful beyond activity catalog",
+      "passed": false,
+      "checks": 1,
+      "observed": {
+        "days": 31,
+        "generic_free_days": 25
+      },
+      "priority": "Low/product gap"
+    }
+  ],
+  "duration_seconds": 35.27,
+  "summary": {
+    "scenarios": 25,
+    "passed_scenarios": 24,
+    "findings": 1,
+    "checks_count": 585927
+  }
+}

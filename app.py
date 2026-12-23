@@ -1,135 +1,240 @@
-"""TripCraft V2 Streamlit dashboard."""
+"""TripCraft's Streamlit UI; estimates and AI replies are produced by agent.py."""
 import asyncio
 import json
 import os
-import streamlit as st
-import pandas as pd
-from guardrails import check_input
-from agent import chat,estimate
-from catalog import destinations
-from tools_core import TripRequest
-from settings import hosted_ai_enabled, number, retrieval_backend
-from telemetry import RateLimiter
 
-st.set_page_config(page_title="TripCraft | AI Trip Planner",page_icon="🧭",layout="wide")
+import streamlit as st
+
+from agent import Reply, chat, estimate
+from catalog import ORIGIN, destinations, origins
+from guardrails import check_input
+from settings import flag, hosted_ai_enabled, number, retrieval_backend
+from telemetry import RateLimiter
+from tools_core import TripRequest
+
+
+st.set_page_config(page_title="TripCraft | Travel planner", page_icon="🧭", layout="wide")
 st.markdown("""
 <style>
-.block-container{max-width:1200px;padding-top:2rem}
-[data-testid="stMetric"]{border:1px solid #d7e3e5;border-radius:12px;padding:15px;background:#fff}
-[data-testid="stSidebar"]{border-right:1px solid #d7e3e5}
-div[data-testid="stChatMessage"]{border-radius:12px}
-</style>""",unsafe_allow_html=True)
+.block-container {max-width: 1180px; padding-top: 2.25rem; padding-bottom: 3rem;}
+[data-testid="stMetric"] {border: 1px solid #d8e3dc; border-radius: 14px;
+    padding: 16px; background: #fff; min-width: 0;}
+[data-testid="stSidebar"] {border-right: 1px solid #d8e3dc;}
+[data-testid="stTabs"] [role="tab"] {font-weight: 600; padding: 10px 16px;}
+[data-testid="stChatMessage"] {border-radius: 14px;}
+[data-testid="stForm"] {background: #fff; border-radius: 16px; padding: 18px;}
+[data-testid="stExpander"] {background: #fff; border-radius: 12px;}
+@media (max-width: 640px) {
+ .block-container {padding-top: 1.5rem; padding-left: 1rem; padding-right: 1rem;}
+ [data-testid="stTabs"] [role="tab"] {padding: 8px 10px;}
+ [data-testid="stMetric"] {padding: 10px;}
+}
+</style>""", unsafe_allow_html=True)
 
-for key,default in (("history",[]),("latest",None),("ai_count",0)):
+for key, default in (("history", []), ("latest", None), ("last_plan", None), ("ai_count", 0)):
     if key not in st.session_state:
-        st.session_state[key]=default
+        st.session_state[key] = default
+
 
 @st.cache_resource
 def limiter():
-    return RateLimiter(number("AI_REQUESTS_PER_HOUR",30,1,1000),3600)
+    return RateLimiter(number("AI_REQUESTS_PER_HOUR", 30, 1, 1000), 3600)
+
 
 @st.cache_resource
 def demo_limiter():
-    return RateLimiter(number("DEMO_REQUESTS_PER_MINUTE",60,1,1000),60)
+    return RateLimiter(number("DEMO_REQUESTS_PER_MINUTE", 60, 1, 1000), 60)
 
-available=hosted_ai_enabled()
+
+def remember(reply):
+    """Keep diagnostics for the latest request, but preserve the latest usable plan."""
+    st.session_state.latest = reply
+    if reply.status != "blocked" and (reply.estimates or reply.itineraries):
+        st.session_state.last_plan = reply
+
+
+def rupees(value):
+    return f"₹{value:,.2f}"
+
+
+def plan_text(reply):
+    """Export only trip results, not chat history or internal request diagnostics."""
+    lines = ["# TripCraft | Your trip plan", "", "Sample planning data; not live quotes or bookings.", ""]
+    for d in reply.estimates:
+        lines.extend([
+            f'## {d["origin"]} to {d["destination"]}',
+            f'{d["people"]} travellers, {d["nights"]} nights, {d["rooms_needed"]} rooms',
+            f'- Transport per person: {rupees(d["travel_per_person"])}',
+            f'- Lodging per person: {rupees(d["stay_share_per_person"])}',
+            f'- Food & activities per person: {rupees(d["food_and_fun_per_person"])}',
+            f'- Total per person: {rupees(d["total_per_person"])}',
+            f'- Group estimate: {rupees(d["group_total_estimate"])}',
+        ])
+        if "within_budget" in d:
+            label = "Remaining" if d["within_budget"] else "Over budget"
+            lines.extend([f'- Budget per person: {rupees(d["budget_per_person"])}',
+                          f'- {label} per person: {rupees(abs(d["money_left_per_person"]))}'])
+        lines.extend([d["assumptions"], d["data_status"], ""])
+    for plan in reply.itineraries:
+        lines.append(f'## {plan["origin"]} to {plan["destination"]}: {len(plan["days"])}-day itinerary ({plan["pace"]})')
+        for day in plan["days"]:
+            lines.extend([f'### Day {day["day"]}', f'- Morning: {day["morning"]}',
+                          f'- Afternoon: {day["afternoon"]}', f'- Evening: {day["evening"]}', ""])
+        lines.extend([plan["data_status"], ""])
+    return "\n".join(lines)
+
+
+def show_budget(d):
+    with st.container(border=True):
+        st.subheader("Estimated cost")
+        st.caption(f'{d["origin"]} → {d["destination"]} · {d["people"]} travellers · {d["nights"]} nights · {d["rooms_needed"]} room(s)')
+        a, b = st.columns(2)
+        a.metric("Per person", rupees(d["total_per_person"]))
+        b.metric("Group estimate", rupees(d["group_total_estimate"]))
+        if "within_budget" in d:
+            amount = rupees(abs(d["money_left_per_person"]))
+            if d["within_budget"]:
+                st.success(f"Within budget · {amount} remaining per person")
+            else:
+                st.warning(f"Over budget · {amount} extra per person")
+            st.caption(f'Your budget: {rupees(d["budget_per_person"])} per person')
+            if d["within_budget"] and d["money_left_per_person"] > 0:
+                st.caption("Keep the remaining amount for optional upgrades or unexpected expenses. Raising your budget does not change the sample trip cost.")
+            elif not d["within_budget"]:
+                st.caption("Try fewer nights or another destination in the planner to reduce the estimate.")
+        st.markdown("**Cost breakdown per person**")
+        total = d["total_per_person"]
+        for label, key in (("Transport", "travel_per_person"), ("Lodging", "stay_share_per_person"),
+                           ("Food & activities", "food_and_fun_per_person")):
+            value = d[key]
+            st.progress(min(1.0, max(0.0, value / total)) if total > 0 else 0.0,
+                        text=f"{label} — {rupees(value)}")
+        st.caption(d["assumptions"])
+        st.caption(d["data_status"])
+
+
+def show_itinerary(plan):
+    with st.container(border=True):
+        st.subheader(f'{plan["destination"]} · {len(plan["days"])} days')
+        st.caption(f'{plan["origin"]} → {plan["destination"]} · {plan["pace"].capitalize()} pace')
+        for day in plan["days"]:
+            with st.expander(f'Day {day["day"]} — {day["morning"]}', expanded=day["day"] <= 2):
+                st.markdown(f'**Morning**  \n{day["morning"]}\n\n**Afternoon**  \n{day["afternoon"]}\n\n**Evening**  \n{day["evening"]}')
+        st.caption(plan["data_status"])
+
+
+available = hosted_ai_enabled()
+places = destinations()
+starting_cities = origins()
+destination_names = [p["name"] for p in places]
 with st.sidebar:
     st.markdown("## TripCraft")
-    st.caption("Plan, estimate, explore.")
-    mode=st.radio("Mode",["Demo · no API key","AI · Groq"] if available else ["Demo · no API key"])
-    live=mode.startswith("AI")
-    if live:
-        st.caption("Configured model: "+os.getenv("GROQ_MODEL","openai/gpt-oss-20b"))
-        st.caption("Retrieval: "+retrieval_backend())
-        st.caption(f"Session AI requests: {st.session_state.ai_count}/{number('AI_SESSION_LIMIT',10,1,100)}")
+    st.caption(f"{len(starting_cities)} starting cities · {len(places)} destinations")
+    if available:
+        st.success("AI assistant available")
+        limit = number("AI_SESSION_LIMIT", 10, 1, 100)
+        st.caption(f"AI messages remaining this session: {max(0, limit - st.session_state.ai_count)}")
     else:
-        st.caption("No-key planner. Uses real MCP tools, deterministic planning and local retrieval.")
-        if not available:
-            st.caption("AI chat is disabled by the host. See README to enable it locally.")
+        st.caption("Trip planner available. AI chat is currently off.")
     st.divider()
-    if st.button("Clear conversation",use_container_width=True):
-        st.session_state.history=[]
-        st.session_state.latest=None
+    if st.button("Clear trip & chat", use_container_width=True):
+        st.session_state.history = []
+        st.session_state.latest = None
+        st.session_state.last_plan = None
+        # Do not reset the request limit when the user clears the conversation.
         st.rerun()
-    st.caption("10 sample Indian destinations · Bengaluru origin · INR · not live quotes or booking.")
-    st.caption("Session-only conversation; export a copy before closing.")
+    # Deployment-level diagnostics switch, not user authentication.
+    # Leave it false/unset on shared deployments. Enable only on a private
+    # local instance bound to localhost. No evidence UI is rendered otherwise.
+    developer_mode = False
+    if flag("ENABLE_DEVELOPER_MODE", False):
+        developer_mode = st.toggle("Developer mode", value=False, help="Inspect retrieval, tool calls and request diagnostics.")
+    if developer_mode:
+        st.caption("Retrieval: " + retrieval_backend())
+        if available:
+            st.caption("Model: " + os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"))
+    st.divider()
+    st.caption("Trip prices are sample INR estimates. Verify current prices, schedules and availability before travel. No bookings are made.")
+    st.caption("Your conversation is session-only. Save your plan before closing.")
 
-st.title("A trip worth planning")
-st.caption("Create an illustrative itinerary, check the budget, and inspect how every estimate was produced.")
-left,right=st.columns([1,1.3],gap="large")
-with left:
-    st.subheader("Your trip")
-    with st.form("trip_form"):
-        place=st.selectbox("Destination",[p["name"] for p in destinations()],index=2)
-        a,b=st.columns(2)
-        people=a.number_input("Travellers",1,20,4)
-        nights=b.number_input("Nights",1,30,3)
-        budget=st.number_input("Budget per person (₹)",0,10_000_000,12000,step=500)
-        pace=st.selectbox("Itinerary pace",["balanced","relaxed"])
-        submit=st.form_submit_button("Calculate trip estimate",type="primary",use_container_width=True)
-    if submit:
-        if not demo_limiter().allow():
-            st.warning("Planner is busy. Try again in a minute.")
-        else:
-            with st.spinner("Calling the MCP planning tools…"):
-                st.session_state.latest=asyncio.run(estimate(TripRequest(place=place,people=int(people),nights=int(nights),
-                      budget_per_person=float(budget)),pace=pace,backend=retrieval_backend()))
-    latest=st.session_state.latest
-    st.subheader("Budget breakdown")
-    if latest and latest.estimates:
-        d=latest.estimates[-1]
-        st.markdown(f'**{d["destination"]}** · {d["people"]} travellers · {d["nights"]} nights')
-        a,b=st.columns(2)
-        a.metric("Per person",f'₹{d["total_per_person"]:,.2f}')
-        b.metric("Group estimate",f'₹{d["group_total_estimate"]:,.2f}')
-        st.bar_chart(pd.DataFrame({"Category":["Transport","Lodging","Food & activities"],
-                      "INR":[d["travel_per_person"],d["stay_share_per_person"],d["food_and_fun_per_person"]]}),x="Category",y="INR")
-        if "within_budget" in d:
-            (st.success if d["within_budget"] else st.warning)(
-                ("Within budget · ₹" if d["within_budget"] else "Over budget · ₹")+f'{abs(d["money_left_per_person"]):,.2f} per person')
-        st.caption(f'{d["rooms_needed"]} room(s) · {d["assumptions"]}')
-        st.caption(d["data_status"])
-    elif latest and latest.status!="ok":
-        st.warning(latest.text)
-    else:
-        st.info("Calculate a trip to view the budget.")
+st.title("TripCraft")
+st.caption(f"Plan your next escape · {len(starting_cities)} starting cities · {len(places)} destinations")
+plan_tab, chat_tab, *extra_tabs = st.tabs(["Trip planner", "AI assistant"] + (["Evidence"] if developer_mode else []))
 
-with right:
-    route_tab,chat_tab,trace_tab=st.tabs(["Itinerary","AI assistant","Evidence"])
-    with route_tab:
-        if latest and latest.itineraries:
-            plan=latest.itineraries[-1]
-            st.subheader(f'{plan["destination"]} · {len(plan["days"])} days')
-            for day in plan["days"]:
-                with st.expander(f'Day {day["day"]} — {day["morning"]}',expanded=day["day"]<=2):
-                    st.markdown(f'**Morning:** {day["morning"]}\n\n**Afternoon:** {day["afternoon"]}\n\n**Evening:** {day["evening"]}')
-            st.caption(plan["data_status"])
-        else:
-            st.info("Your day-by-day plan will appear here.")
-    with chat_tab:
-        if not live:
-            st.info("Switch to AI mode to ask natural-language questions. The structured planner works without AI.")
-        for m in st.session_state.history:
-            with st.chat_message(m["role"]):
-                st.markdown(m["content"])
-        query=st.chat_input("Ask for a plan or a budget estimate",disabled=not live)
-        if query:
-            safe="[Blocked request]" if check_input(query) else query
-            if check_input(query):
-                from agent import Reply
-                r=Reply(check_input(query),status="blocked")
-            elif st.session_state.ai_count>=number("AI_SESSION_LIMIT",10,1,100) or not limiter().allow():
-                from agent import Reply
-                r=Reply("AI request limit reached. Use the no-key planner.",status="limited")
+with plan_tab:
+    left, right = st.columns([1, 1.6], gap="large")
+    with left:
+        st.subheader("Your trip")
+        with st.form("trip_form"):
+            origin = st.selectbox("Starting city", starting_cities, index=starting_cities.index(ORIGIN), key="starting_city")
+            place = st.selectbox("Destination", destination_names, index=destination_names.index("Goa"), key="destination")
+            a, b = st.columns(2)
+            people = a.number_input("Travellers", 1, 20, 4)
+            nights = b.number_input("Nights", 1, 30, 3)
+            budget = st.number_input("Budget per person (₹)", 0, 10_000_000, 12000, step=500)
+            pace = st.selectbox("Itinerary pace", ["balanced", "relaxed"], format_func=str.capitalize)
+            submit = st.form_submit_button("Calculate trip estimate", type="primary", use_container_width=True)
+        if submit:
+            if not demo_limiter().allow():
+                st.warning("Planner is busy. Try again in a minute.")
             else:
-                st.session_state.ai_count+=1
-                with st.spinner("Retrieving context and calling tools…"):
-                    r=asyncio.run(chat(query,st.session_state.history))
-            st.session_state.latest=r
-            st.session_state.history=(st.session_state.history+[{"role":"user","content":safe},
-                {"role":"assistant","content":r.text}])[-20:]
-            st.rerun()
-    with trace_tab:
+                with st.spinner("Calculating your trip and itinerary…"):
+                    remember(asyncio.run(estimate(TripRequest(place=place, origin=origin, people=int(people), nights=int(nights),
+                        budget_per_person=float(budget)), pace=pace, backend=retrieval_backend())))
+                if st.session_state.latest.status != "ok":
+                    st.warning(st.session_state.latest.text)
+        st.caption("Transport fares and stays are illustrative sample data, not live prices.")
+    with right:
+        st.subheader("Your travel plan")
+        saved = st.session_state.last_plan
+        if saved:
+            st.caption("Latest calculated trip · Use the planner or AI assistant to update it.")
+            if saved.status == "partial":
+                st.warning("Only part of this request was completed. Retry the missing part before relying on the plan.")
+            for d in saved.estimates:
+                show_budget(d)
+            for plan in saved.itineraries:
+                show_itinerary(plan)
+            st.download_button("Download trip plan", data=plan_text(saved), file_name="tripcraft-plan.md",
+                               mime="text/markdown", use_container_width=True)
+        else:
+            with st.container(border=True):
+                st.markdown("### Where would you like to go?")
+                st.write("Choose your starting city, destination, number of travellers and budget to get a cost breakdown and a day-by-day itinerary.")
+                st.caption("You can also ask the AI assistant for a trip using natural language when AI is available.")
+
+with chat_tab:
+    st.subheader("AI travel assistant")
+    if available:
+        st.caption(f"Ask about supported routes, costs or itineraries. Default starting city: {origin}. State a different city in your message to change it. Calculated plans appear in Trip planner.")
+        if not st.session_state.history:
+            st.info("Try: Plan a 3-night trip from Mumbai to Goa for 4 people, with ₹12,000 per person. Include a day-by-day itinerary.")
+    else:
+        st.info("AI chat is currently unavailable. You can still calculate costs and create itineraries in Trip planner.")
+    for message in st.session_state.history:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"].replace("See the Itinerary tab for the verified plan.",
+                "See Trip planner for the verified itinerary.") if message["role"] == "assistant" else message["content"])
+    query = st.chat_input("Ask for a plan or a budget estimate", disabled=not available)
+    if query and available:
+        blocked = check_input(query)
+        safe = "[Blocked request]" if blocked else query
+        if blocked:
+            reply = Reply(blocked, status="blocked")
+        elif st.session_state.ai_count >= limit or not limiter().allow():
+            reply = Reply("AI request limit reached. You can still use the trip planner.", status="limited")
+        else:
+            st.session_state.ai_count += 1
+            with st.spinner("Planning your trip…"):
+                reply = asyncio.run(chat(query, st.session_state.history, default_origin=origin))
+        remember(reply)
+        st.session_state.history = (st.session_state.history + [{"role": "user", "content": safe},
+            {"role": "assistant", "content": reply.text}])[-20:]
+        st.rerun()
+
+if developer_mode:
+    with extra_tabs[0]:
+        latest = st.session_state.latest
         if latest:
             st.caption(f'Request: {latest.request_id or "local UI"} · {latest.latency_ms:.0f} ms · Status: {latest.status}')
             if latest.retrieval_warning:
@@ -142,12 +247,12 @@ with right:
                 st.caption("No relevant source retrieved.")
             st.markdown("**Tool execution trace**")
             if latest.trace:
-                st.dataframe(pd.DataFrame(latest.trace),hide_index=True)
+                st.dataframe(latest.trace, hide_index=True)
             else:
                 st.caption("No tools executed.")
             with st.expander("Verified structured results"):
-                st.json({"estimates":latest.estimates,"itineraries":latest.itineraries})
-            st.download_button("Export request report",data=json.dumps(latest.public_dict(),indent=2,ensure_ascii=False),
-                               file_name="tripcraft_report.json",mime="application/json")
+                st.json({"estimates": latest.estimates, "itineraries": latest.itineraries})
+            st.download_button("Export request report", data=json.dumps(latest.public_dict(), indent=2, ensure_ascii=False),
+                               file_name="tripcraft_report.json", mime="application/json")
         else:
             st.info("Run a trip plan to inspect the sources, tool calls and latency.")

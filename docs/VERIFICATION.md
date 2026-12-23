@@ -35,3 +35,16 @@ Environment: Windows, Python 3.11.9
 ## Evidence
 
 [Evaluation report](../reports/live-eval-2026-12-23.json)
+
+## Route upgrade verification
+
+Date: 23 December 2026
+
+- Pytest: 77/77 passed on Windows.
+- Offline evaluations: 51/51 passed.
+- Initial full live run: 54/56 passed.
+- Both remaining cases passed on isolated retries.
+- HTTP 429 rate limiting was confirmed during diagnosis.
+- Updated deployment verification and beta testing are pending.
+
+Evidence: reports/route-live-eval-2026-12-23.json

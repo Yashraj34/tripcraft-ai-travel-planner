@@ -33,3 +33,25 @@ def test_live_combined_case_requires_itinerary():
     assert not score_live_case(case,r)
     r.trace.append({"tool":"plan_itinerary","status":"ok"})
     assert score_live_case(case,r)
+
+
+def test_live_route_scoring_rejects_wrong_origin():
+    from agent import Reply
+    from eval import score_live_case
+    case={"tool":"compute_trip_cost","expected":10800,"origin":"Mumbai","place":"Goa"}
+    reply=Reply("wrong route",trace=[{"tool":"compute_trip_cost","status":"ok"}],
+                estimates=[{"total_per_person":10800,"origin":"Bengaluru","destination":"Goa"}])
+    assert not score_live_case(case,reply)
+    reply.estimates[0]["origin"]="Mumbai"
+    assert score_live_case(case,reply)
+
+
+def test_live_scoring_rejects_wrong_traveller_count_and_budget():
+    from agent import Reply
+    from eval import score_live_case
+    case={"tool":"compute_trip_cost","expected":11800,"people":4,"nights":3,"budget_per_person":15000}
+    reply=Reply("sample",trace=[{"tool":"compute_trip_cost","status":"ok"}],
+                estimates=[{"total_per_person":11800,"people":2,"nights":3,"budget_per_person":12000}])
+    assert not score_live_case(case,reply)
+    reply.estimates[0].update(people=4,budget_per_person=15000)
+    assert score_live_case(case,reply)

@@ -9,6 +9,7 @@ from statistics import median
 from time import perf_counter
 from agent import estimate,chat
 from tools_core import TripRequest
+from catalog import ORIGIN, canonical_origin
 from rag import get_retrieval
 from guardrails import check_input,check_output
 
@@ -45,10 +46,13 @@ def score_live_case(case, reply):
     """Every requested output must be present, not only the monetary estimate."""
     successful={x["tool"] for x in reply.trace if x["status"]=="ok"}
     correct=case["tool"] in successful and reply.status=="ok"
+    def route_matches(d):
+        return (("origin" not in case or d.get("origin")==canonical_origin(case["origin"])) and
+                ("place" not in case or d.get("destination")==case["place"]))
     if "expected" in case:
-        correct=correct and any(d["total_per_person"]==case["expected"] for d in reply.estimates)
+        correct=correct and any(d["total_per_person"]==case["expected"] and route_matches(d) and all(d.get(k)==case[k] for k in ("people","nights","budget_per_person") if k in case) for d in reply.estimates)
     if "days" in case:
-        correct=correct and "plan_itinerary" in successful and any(len(d["days"])==case["days"] for d in reply.itineraries)
+        correct=correct and "plan_itinerary" in successful and any(len(d["days"])==case["days"] and route_matches(d) and ("nights" not in case or d.get("nights")==case["nights"]) for d in reply.itineraries)
     return correct
 
 async def run(live=False,semantic=False):
@@ -59,20 +63,25 @@ async def run(live=False,semantic=False):
                         "latency_ms":round((perf_counter()-start)*1000,1),"detail":detail})
     for c in cases["cost"]:
         start=perf_counter()
-        request=TripRequest(**{k:c[k] for k in ("place","people","nights","budget_per_person")})
+        request=TripRequest(origin=c.get("origin",ORIGIN), **{k:c[k] for k in ("place","people","nights","budget_per_person")})
         reply=await estimate(request)
         d=reply.estimates[0] if reply.estimates else {}
         passed=(d.get("total_per_person")==c["expected"] and d.get("group_total_estimate")==c["group"]
-                and d.get("within_budget")==c["fits"])
+                and d.get("within_budget")==c["fits"] and d.get("origin")==canonical_origin(request.origin)
+                and d.get("destination")==c["place"])
         add("offline_cost",c["id"],passed,start,{"expected":c["expected"],"actual":d.get("total_per_person"),
             "expected_group":c["group"],"actual_group":d.get("group_total_estimate"),"expected_fits":c["fits"],
-            "actual_fits":d.get("within_budget"),"trace":reply.trace})
+            "actual_fits":d.get("within_budget"),"expected_origin":canonical_origin(request.origin),"actual_origin":d.get("origin"),"trace":reply.trace})
         days=reply.itineraries[0]["days"] if reply.itineraries else []
-        add("offline_itinerary",c["id"],len(days)==c["nights"]+1 and [x["day"] for x in days]==list(range(1,c["nights"]+2)),
+        add("offline_itinerary",c["id"],len(days)==c["nights"]+1 and [x["day"] for x in days]==list(range(1,c["nights"]+2))
+            and reply.itineraries[0].get("origin")==canonical_origin(request.origin) and reply.itineraries[0].get("destination")==c["place"],
             start,{"expected_days":c["nights"]+1,"actual_days":len(days)})
     start=perf_counter()
     r=await estimate(TripRequest(place="Paris",people=2,nights=1))
     add("offline_cost","unknown-destination",r.status=="error" and not r.estimates,start,{"status":r.status})
+    start=perf_counter()
+    r=await estimate(TripRequest(origin="Paris",place="Goa",people=2,nights=1))
+    add("offline_cost","unknown-origin",r.status=="error" and not r.estimates and not r.itineraries,start,{"status":r.status})
     for backend in ["tfidf","chroma-tfidf"]+(["minilm"] if semantic else []):
         for c in cases["retrieval"]:
             # An arbitrary nonsense query can still be near a dense embedding; exclude it

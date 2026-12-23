@@ -17,11 +17,11 @@ TIPS = [('trip-cost',
   '(June-September) many beach shacks and water sports close.',
   {'topic': 'trip_type'}),
  ('hills',
-  'Hill trips (Coorg, Ooty, Manali): best March-June and October. Avoid July-August: heavy rain '
+  'Hill trips (Coorg, Ooty, Manali, Nainital, Mussoorie, Shimla, Munnar, Darjeeling): seasons vary. In July-August heavy rain '
   'and landslides block hill roads. Carry a jacket even in summer.',
   {'topic': 'trip_type'}),
  ('heritage',
-  'Heritage trips (Hampi, Jaipur): best October-March. April-May afternoons cross 40°C, so explore '
+  'Heritage trips (Hampi, Jaipur, Udaipur, Agra, Varanasi, Kochi, Amritsar): check the season locally. Hot afternoons can be uncomfortable, so explore '
   'early in the morning.',
   {'topic': 'trip_type'}),
  ('adventure',

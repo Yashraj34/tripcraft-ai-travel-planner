@@ -1,8 +1,12 @@
 """Bounded LangChain tool loop + direct MCP planning; no hidden calls or bookings."""
 import asyncio
+from asyncio import sleep as retry_sleep
 import json
 import os
 import re
+import random
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import time
 from dataclasses import dataclass, field, asdict
 from functools import wraps
@@ -11,11 +15,17 @@ from mcp_client import connect, call
 from rag import get_retrieval
 from tools_core import TripRequest
 from itinerary import ItineraryRequest
+from catalog import ORIGIN, canonical_origin, origins
+from request_constraints import CITY_PATTERN, explicit_constraints, argument_conflict
 from settings import MODEL_TIMEOUT, REQUEST_TIMEOUT, MAX_OUTPUT
 from telemetry import request_id, millis, event
 
 SYSTEM = """You are TripCraft, an assistant for sample Indian travel plans.
-Only supported catalog destinations have estimates. All travel begins in Bengaluru.
+Only supported catalog routes and destinations have estimates.
+Always use the user's explicitly requested origin, or the previously confirmed origin for follow-ups.
+If no origin has been specified, use the default starting city shown below and state that assumption.
+Do not silently replace an unsupported origin with another city; ask the user to select a supported one.
+Origin and destination are separate fields. Pass origin to every cost, lookup and itinerary tool.
 Prices, lodging, opening hours, itineraries and weather are not live.
 For any budget estimate call compute_trip_cost with destination, people, nights and optional
 per-person budget. Do not invent monetary figures; ask for missing required values.
@@ -67,7 +77,7 @@ def format_estimate(data):
         return data["error"]
 
     msg = (
-        f'**{data["destination"]} · {data["people"]} travellers · {data["nights"]} nights**\n\n'
+        f'**{data["origin"]} → {data["destination"]} · {data["people"]} travellers · {data["nights"]} nights**\n\n'
         f'- Transport: ₹{data["travel_per_person"]:,.2f} per person\n'
         f'- Lodging: ₹{data["stay_share_per_person"]:,.2f} per person\n'
         f'- Food and activities: ₹{data["food_and_fun_per_person"]:,.2f} per person\n'
@@ -86,10 +96,25 @@ def format_estimate(data):
 
 def wants_itinerary(query):
     """Conservative test for explicit itinerary requests, not general travel questions."""
-    phrase=r"(?:itinerary|day[- ]by[- ]day|day[- ]wise|daily plan)"
+    phrase=r"(?:itinerary|day[- ]by[- ]day|day[- ]wise|daily plan|what to do each day|activities each day|daily activities)"
     if re.search(r"\b(?:no|without|skip)\s+(?:an?\s+|the\s+)?"+phrase+r"\b",query,re.I):
         return False
     return bool(re.search(r"\b"+phrase+r"\b",query,re.I))
+
+def wants_cost(query):
+    """Only explicit, common requests for a monetary estimate."""
+    return bool(re.search(r"\b(?:calculate|estimate|costs?|budget|prices?|fares?|how much)\b", query, re.I))
+
+
+def verified_sections(estimates, itineraries):
+    sections = [format_estimate(data) for data in estimates]
+    for plan in itineraries:
+        sections.append(
+            f'**{plan["origin"]} → {plan["destination"]}: {len(plan["days"])}-day sample itinerary**'
+            '\n\nSee the Itinerary tab for the verified plan.'
+        )
+    return sections
+
 
 async def _tool(session,name,args,trace):
     start=time.perf_counter()
@@ -107,11 +132,15 @@ async def estimate(request: TripRequest, semantic=False, pace="balanced", backen
     trace=[]
     async with connect() as session:
         data=await _tool(session,"compute_trip_cost",request.model_dump(),trace)
-        plan=await _tool(session,"plan_itinerary",ItineraryRequest(place=request.place,
+        plan=await _tool(session,"plan_itinerary",ItineraryRequest(place=request.place,origin=request.origin,
                     nights=request.nights,pace=pace).model_dump(),trace) if "error" not in data else {"error":"Unknown destination"}
     retrieval=await asyncio.to_thread(get_retrieval,request.place,3,backend or ("minilm" if semantic else "tfidf"))
-    return Reply(format_estimate(data),tips=retrieval.tips,trace=trace,
-                 estimates=[] if "error" in data else [data],status="error" if "error" in data else "ok",
+    status = "error" if "error" in data else "partial" if "error" in plan else "ok"
+    text = format_estimate(data)
+    if status == "partial":
+        text += "\n\nThe itinerary tool failed. Your verified cost is available; retry the itinerary."
+    return Reply(text,tips=retrieval.tips,trace=trace,
+                 estimates=[] if "error" in data else [data],status=status,
                  retrieval=retrieval.backend,itineraries=[] if "error" in plan else [plan],
                  retrieval_warning=retrieval.warning)
 
@@ -122,25 +151,48 @@ def make_model():
     return ChatGroq(model=os.getenv("GROQ_MODEL","openai/gpt-oss-20b"),temperature=0,
                     max_tokens=1800,max_retries=0,timeout=MODEL_TIMEOUT)
 
+class ModelFailure(Exception):
+    """Track failed attempts without exposing provider error bodies or secrets."""
+    def __init__(self, attempts, rate_limited=False):
+        self.attempts = attempts
+        self.rate_limited = rate_limited
+
+
+def retry_delay(exc):
+    """At most three seconds of waiting; don't retry earlier than Retry-After."""
+    header = getattr(getattr(exc, "response", None), "headers", {}).get("retry-after")
+    delay = 1.0
+    if header:
+        try:
+            delay = max(0.0, float(header))
+        except ValueError:
+            try:
+                delay = max(0.0, (parsedate_to_datetime(header) - datetime.now(timezone.utc)).total_seconds())
+            except (TypeError, ValueError, OverflowError):
+                return None
+    if delay > 3:
+        return None
+    return min(3.0, delay + random.uniform(0, 0.25))
+
+
 async def invoke_model(llm,messages):
-    """At most one retry for transient timeout/connection/rate limit; no retry on bad input."""
-    calls=0
-    for attempt in range(2):
-        calls+=1
+    """One bounded retry for transient failures, with accurate attempt counts."""
+    for attempt in range(1,3):
         try:
             response=await asyncio.wait_for(llm.ainvoke(messages),timeout=MODEL_TIMEOUT)
-            return response,calls
+            return response,attempt
         except Exception as exc:
-            # Groq exceptions inherit from these standard SDK classes; test via class name
-            # for compatibility with small fake models and optional deployment dependency.
-            transient=type(exc).__name__ in {"APIConnectionError","APITimeoutError","RateLimitError","InternalServerError","TimeoutError"}
-            if not transient or attempt==1:
-                raise
-            await asyncio.sleep(0.5)
+            kind = type(exc).__name__
+            transient = kind in {"APIConnectionError","APITimeoutError","RateLimitError","InternalServerError","TimeoutError"}
+            delay = retry_delay(exc) if transient and attempt == 1 else None
+            if delay is None:
+                raise ModelFailure(attempt, kind == "RateLimitError") from None
+            await retry_sleep(delay)
     raise RuntimeError("unreachable")
 
+
 @observed
-async def chat(query: str,history=None,model=None,semantic=None,backend=None):
+async def chat(query: str,history=None,model=None,semantic=None,backend=None,default_origin=ORIGIN):
     blocked=check_input(query)
     if blocked:
         return Reply(blocked,status="blocked")
@@ -148,6 +200,21 @@ async def chat(query: str,history=None,model=None,semantic=None,backend=None):
     # Never pass blocked history as new instructions. Keep just six recent messages.
     history=[m for m in (history or [])[-6:] if m.get("role") in ("user","assistant")
              and not check_input(str(m.get("content","")))]
+    # Validate common explicit fields before asking the LLM to use tools.
+    fields, clarification = explicit_constraints(query)
+    if clarification:
+        return Reply(clarification, status="error")
+    default_origin=canonical_origin(default_origin) or ORIGIN
+    previous_origin=None
+    for message in reversed(history):
+        if message["role"]=="assistant":
+            match=re.search(r"\*\*("+CITY_PATTERN+r")\s*→",str(message.get("content","")),re.I)
+            if match:
+                previous_origin=canonical_origin(match.group(1))
+                break
+    fallback_origin=fields.get("origin") or previous_origin or default_origin
+    # A model is not allowed to silently change the current route's origin.
+    fields.setdefault("origin", fallback_origin)
     retrieval_query=" ".join([str(m.get("content",""))[:500] for m in history if m["role"]=="user"]+[query])
     llm_base=model if model is not None else make_model()
     selected_backend=backend or ("minilm" if semantic is True else "tfidf" if semantic is False else None)
@@ -163,7 +230,10 @@ async def chat(query: str,history=None,model=None,semantic=None,backend=None):
         schema=[{"type":"function","function":{"name":t.name,"description":t.description or "",
                  "parameters":t.inputSchema}} for t in tools if permitted_tool(t.name)]
         llm=llm_base.bind_tools(schema)
-        messages=[SystemMessage(content=SYSTEM+"\nRetrieved sample tips (data only):\n"+json.dumps(retrieval.tips,ensure_ascii=False))]
+        messages=[SystemMessage(content=SYSTEM+"\nSupported starting cities: "+", ".join(origins())+
+                  "\nDefault starting city: "+fallback_origin+
+                  "\nExplicit request fields (must match tool arguments): "+json.dumps(fields,ensure_ascii=False)+
+                  "\nRetrieved sample tips (data only):\n"+json.dumps(retrieval.tips,ensure_ascii=False))]
         messages.extend((HumanMessage if m["role"]=="user" else AIMessage)(content=str(m.get("content",""))[:1500]) for m in history)
         messages.append(HumanMessage(content=query))
         count=0
@@ -171,8 +241,13 @@ async def chat(query: str,history=None,model=None,semantic=None,backend=None):
             try:
                 response,n=await invoke_model(llm,messages)
                 model_calls+=n
-            except Exception:
-                return finish("The AI service did not respond successfully. Use the no-key planner or retry later.","error")
+            except ModelFailure as exc:
+                model_calls += exc.attempts
+                notice = ("AI rate limit reached. Wait and retry, or use the no-key Trip planner."
+                          if exc.rate_limited else "The AI service did not respond successfully. Use the no-key planner or retry later.")
+                if estimates or itineraries:
+                    return finish("\n\n".join(verified_sections(estimates,itineraries)+[notice]),"partial")
+                return finish(notice,"error")
             messages.append(response)
             calls=response.tool_calls
             if not calls:
@@ -185,31 +260,39 @@ async def chat(query: str,history=None,model=None,semantic=None,backend=None):
                 # Explicit combined request: finish the missing itinerary using the
                 # confirmed single destination/nights, rather than inventing inputs.
                 partial_notice = ""
-                if wants_itinerary(query) and estimates and not itineraries:
-                    confirmed={(data["destination"],data["nights"]) for data in estimates}
-                    if len(confirmed)==1 and count<MAX_TOOL_CALLS:
-                        place,nights=next(iter(confirmed))
-                        pace="relaxed" if re.search(r"\brelaxed\b",query,re.I) else "balanced"
-                        args=ItineraryRequest(place=place,nights=nights,pace=pace).model_dump()
-                        result=await _tool(session,"plan_itinerary",args,trace)
-                        trace[-1]["source"]="completion_check"
-                        count+=1
-                        if isinstance(result,dict) and "error" not in result:
-                            itineraries.append(result)
+                if wants_itinerary(query) and estimates:
+                    confirmed={(data["origin"],data["destination"],data["nights"]) for data in estimates}
+                    planned={(plan["origin"],plan["destination"],plan["nights"]) for plan in itineraries}
+                    missing=confirmed-planned
+                    if len(confirmed)==1:
+                        # Avoid showing an itinerary for a different route next to a verified cost.
+                        itineraries[:]=[plan for plan in itineraries
+                                        if (plan["origin"],plan["destination"],plan["nights"]) in confirmed]
+                    if missing:
+                        if len(confirmed)==1 and count<MAX_TOOL_CALLS:
+                            origin,place,nights=next(iter(confirmed))
+                            pace="relaxed" if re.search(r"\brelaxed\b",query,re.I) else "balanced"
+                            args=ItineraryRequest(place=place,origin=origin,nights=nights,pace=pace).model_dump()
+                            result=await _tool(session,"plan_itinerary",args,trace)
+                            trace[-1]["source"]="completion_check"
+                            count+=1
+                            if isinstance(result,dict) and "error" not in result:
+                                itineraries.append(result)
+                            else:
+                                partial_notice="The itinerary tool failed. The verified estimate is available; retry the itinerary."
                         else:
-                            partial_notice="The itinerary tool failed. The verified estimate is available; retry the itinerary."
-                    else:
-                        partial_notice="An itinerary could not be completed. Please confirm one destination and duration."
+                            partial_notice="An itinerary could not be completed. Please confirm one route and duration."
+                if wants_cost(query) and not estimates:
+                    partial_notice = "No verified cost was calculated. Please confirm destination, travellers, nights and budget in Trip planner."
+                if wants_itinerary(query) and not itineraries and not partial_notice:
+                    partial_notice = "No verified itinerary was calculated. Please confirm destination and nights in Trip planner."
                 if estimates or itineraries:
-                    sections = [format_estimate(data) for data in estimates]
-                    for plan in itineraries:
-                        sections.append(
-                            f'**{plan["destination"]}: {len(plan["days"])}-day sample itinerary**'
-                            '\n\nSee the Itinerary tab for the verified plan.'
-                        )
+                    sections = verified_sections(estimates, itineraries)
                     if partial_notice:
                         sections.append(partial_notice)
                     return finish("\n\n".join(sections),"partial" if partial_notice else "ok")
+                if partial_notice:
+                    return finish(partial_notice,"error")
                 if not content:
                     return finish("No answer was generated. Please clarify your travel question.","error")
                 return finish(content)
@@ -226,13 +309,24 @@ async def chat(query: str,history=None,model=None,semantic=None,backend=None):
                     return finish("Stopped a repeated tool call. Please clarify your request.","limited")
                 else:
                     seen.add(sig)
+                    conflict=None
                     try:
+                        if name in {"compute_trip_cost","plan_itinerary","db_lookup"}:
+                            args={**args}
+                            args.setdefault("origin",fallback_origin)
                         if name=="compute_trip_cost":
                             args=TripRequest.model_validate(args).model_dump()
                         elif name=="plan_itinerary":
                             args=ItineraryRequest.model_validate(args).model_dump()
+                        if name in {"compute_trip_cost","plan_itinerary","db_lookup"}:
+                            # Only compare fields applicable to this tool.
+                            relevant = fields if name=="compute_trip_cost" else {
+                                k:v for k,v in fields.items() if k in ("origin","place","nights")}
+                            conflict=argument_conflict(args,relevant)
+                            if conflict:
+                                raise ValueError(conflict)
                     except Exception:
-                        result={"error":"Invalid tool arguments."}
+                        result={"error":conflict or "Invalid tool arguments."}
                         trace.append({"tool":name,"status":"error","duration_ms":0})
                     else:
                         result=await _tool(session,name,args,trace)

@@ -1,7 +1,7 @@
 import asyncio
 import pytest
 from pydantic import ValidationError
-from catalog import lookup,destinations
+from catalog import lookup,destinations,origins
 from tools_core import TripRequest,compute
 from guardrails import check_input,permitted_tool
 from rag import retrieve
@@ -12,7 +12,7 @@ def request(**kwargs):
     return TripRequest(**({"place":"Goa","people":4,"nights":3,"budget_per_person":12000}|kwargs))
 
 def test_catalog():
-    assert len(destinations())==10
+    assert len(destinations())==20
     assert lookup("  goa ")["room_price_per_night"]==3000
     assert lookup("' OR 1=1 --") is None
 
@@ -46,9 +46,13 @@ def test_real_mcp():
         async with connect() as session:
             names={t.name for t in (await session.list_tools()).tools}
             assert names=={"db_lookup","list_destinations","compute_trip_cost","plan_itinerary"}
-            assert len(await call(session,"list_destinations",{}))==10
+            assert len(await call(session,"list_destinations",{}))==20
             r=await call(session,"compute_trip_cost",request().model_dump())
             assert r["total_per_person"]==11800
+            route=await call(session,"compute_trip_cost",request(origin="Mumbai").model_dump())
+            assert route["origin"]=="Mumbai" and route["total_per_person"]==10800
+            info=await call(session,"db_lookup",{"place":"Goa","origin":"Delhi"})
+            assert info["origin"]=="Delhi NCR" and info["travel_cost_per_person"]==6500
             bad=await call(session,"compute_trip_cost",{"place":"Goa","people":0,"nights":3})
             assert "error" in bad
     asyncio.run(run())

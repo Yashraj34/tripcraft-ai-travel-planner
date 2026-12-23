@@ -87,3 +87,14 @@ Live evaluations require a configured Groq API key.
 
 Adapted from Scaler's Trip Buddy learning project,
 with AI-assisted development and testing.
+
+
+## Latest route upgrade
+
+- 8 starting cities and 20 destinations.
+- 160 supported route combinations.
+- Improved UI and downloadable itinerary.
+- 77/77 automated tests passed.
+- 51/51 offline evaluations passed.
+- All 5 live Groq cases passed across the initial run and isolated retries.
+- Prices are synthetic estimates, not live market quotes.

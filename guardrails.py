@@ -27,9 +27,11 @@ def permitted_tool(name: str) -> bool:
 SECRET_PATTERN = re.compile(r"(?i)(?:gsk_[a-z0-9]{15,}|sk-[a-z0-9_-]{15,})")
 PRICE_PATTERN = re.compile(r"(?i)(?:₹|\bINR\s*|\bRs\.?\s*)\s*\d|\d[\d,.]*\s*(?:rupees|INR)\b")
 
+BARE_PRICE_PATTERN = re.compile(r"(?i)\b(?:costs?|price|fare|total|estimated cost)\s*(?:is|are|of|:|=)?\s*\d[\d,.]*(?:\s*k)?\b")
+
 def check_output(text: str, has_estimate: bool) -> str | None:
     if SECRET_PATTERN.search(text):
         return "The response was blocked because it appeared to contain a credential."
-    if PRICE_PATTERN.search(text) and not has_estimate:
+    if (PRICE_PATTERN.search(text) or BARE_PRICE_PATTERN.search(text)) and not has_estimate:
         return "I need a validated cost estimate before quoting a price. Please provide destination, travellers and nights."
     return None
