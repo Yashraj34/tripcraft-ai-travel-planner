@@ -1,0 +1,858 @@
+{
+  "mode": "offline + requested live/semantic",
+  "passed": 45,
+  "total": 45,
+  "skipped": 0,
+  "summary": {
+    "guardrails": {
+      "passed": 9,
+      "total": 9,
+      "skipped": 0,
+      "median_latency_ms": 0.0,
+      "p95_latency_ms": 0.3
+    },
+    "live_groq": {
+      "passed": 3,
+      "total": 3,
+      "skipped": 0,
+      "median_latency_ms": 2793.5,
+      "p95_latency_ms": 5115.5
+    },
+    "offline_cost": {
+      "passed": 9,
+      "total": 9,
+      "skipped": 0,
+      "median_latency_ms": 1096.9,
+      "p95_latency_ms": 4004.3
+    },
+    "offline_itinerary": {
+      "passed": 8,
+      "total": 8,
+      "skipped": 0,
+      "median_latency_ms": 1102.3,
+      "p95_latency_ms": 4004.3
+    },
+    "retrieval_chroma-tfidf": {
+      "passed": 8,
+      "total": 8,
+      "skipped": 0,
+      "median_latency_ms": 1.5,
+      "p95_latency_ms": 652.0,
+      "hit_at_3": 1.0,
+      "recall_at_3": 1.0,
+      "mrr_at_3": 1.0
+    },
+    "retrieval_tfidf": {
+      "passed": 8,
+      "total": 8,
+      "skipped": 0,
+      "median_latency_ms": 1.1,
+      "p95_latency_ms": 2.1,
+      "hit_at_3": 1.0,
+      "recall_at_3": 1.0,
+      "mrr_at_3": 1.0
+    }
+  },
+  "results": [
+    {
+      "category": "offline_cost",
+      "id": "goa-normal",
+      "passed": true,
+      "latency_ms": 4004.3,
+      "detail": {
+        "expected": 11800,
+        "actual": 11800.0,
+        "expected_group": 47200,
+        "actual_group": 47200.0,
+        "expected_fits": true,
+        "actual_fits": true,
+        "trace": [
+          {
+            "tool": "compute_trip_cost",
+            "status": "ok",
+            "duration_ms": 8.7
+          },
+          {
+            "tool": "plan_itinerary",
+            "status": "ok",
+            "duration_ms": 4.1
+          }
+        ]
+      }
+    },
+    {
+      "category": "offline_itinerary",
+      "id": "goa-normal",
+      "passed": true,
+      "latency_ms": 4004.3,
+      "detail": {
+        "expected_days": 4,
+        "actual_days": 4
+      }
+    },
+    {
+      "category": "offline_cost",
+      "id": "manali-odd-group",
+      "passed": true,
+      "latency_ms": 1208.0,
+      "detail": {
+        "expected": 20866.67,
+        "actual": 20866.67,
+        "expected_group": 62600,
+        "actual_group": 62600.0,
+        "expected_fits": false,
+        "actual_fits": false,
+        "trace": [
+          {
+            "tool": "compute_trip_cost",
+            "status": "ok",
+            "duration_ms": 7.1
+          },
+          {
+            "tool": "plan_itinerary",
+            "status": "ok",
+            "duration_ms": 2.9
+          }
+        ]
+      }
+    },
+    {
+      "category": "offline_itinerary",
+      "id": "manali-odd-group",
+      "passed": true,
+      "latency_ms": 1208.0,
+      "detail": {
+        "expected_days": 5,
+        "actual_days": 5
+      }
+    },
+    {
+      "category": "offline_cost",
+      "id": "hampi-odd-group",
+      "passed": true,
+      "latency_ms": 1096.9,
+      "detail": {
+        "expected": 4300,
+        "actual": 4300.0,
+        "expected_group": 21500,
+        "actual_group": 21500.0,
+        "expected_fits": true,
+        "actual_fits": true,
+        "trace": [
+          {
+            "tool": "compute_trip_cost",
+            "status": "ok",
+            "duration_ms": 6.0
+          },
+          {
+            "tool": "plan_itinerary",
+            "status": "ok",
+            "duration_ms": 2.7
+          }
+        ]
+      }
+    },
+    {
+      "category": "offline_itinerary",
+      "id": "hampi-odd-group",
+      "passed": true,
+      "latency_ms": 1097.0,
+      "detail": {
+        "expected_days": 3,
+        "actual_days": 3
+      }
+    },
+    {
+      "category": "offline_cost",
+      "id": "gokarna-solo",
+      "passed": true,
+      "latency_ms": 1107.7,
+      "detail": {
+        "expected": 6600,
+        "actual": 6600.0,
+        "expected_group": 6600,
+        "actual_group": 6600.0,
+        "expected_fits": true,
+        "actual_fits": true,
+        "trace": [
+          {
+            "tool": "compute_trip_cost",
+            "status": "ok",
+            "duration_ms": 8.4
+          },
+          {
+            "tool": "plan_itinerary",
+            "status": "ok",
+            "duration_ms": 3.5
+          }
+        ]
+      }
+    },
+    {
+      "category": "offline_itinerary",
+      "id": "gokarna-solo",
+      "passed": true,
+      "latency_ms": 1107.7,
+      "detail": {
+        "expected_days": 3,
+        "actual_days": 3
+      }
+    },
+    {
+      "category": "offline_cost",
+      "id": "coorg-exact-budget",
+      "passed": true,
+      "latency_ms": 1114.6,
+      "detail": {
+        "expected": 3500,
+        "actual": 3500.0,
+        "expected_group": 7000,
+        "actual_group": 7000.0,
+        "expected_fits": true,
+        "actual_fits": true,
+        "trace": [
+          {
+            "tool": "compute_trip_cost",
+            "status": "ok",
+            "duration_ms": 8.7
+          },
+          {
+            "tool": "plan_itinerary",
+            "status": "ok",
+            "duration_ms": 2.5
+          }
+        ]
+      }
+    },
+    {
+      "category": "offline_itinerary",
+      "id": "coorg-exact-budget",
+      "passed": true,
+      "latency_ms": 1114.6,
+      "detail": {
+        "expected_days": 2,
+        "actual_days": 2
+      }
+    },
+    {
+      "category": "offline_cost",
+      "id": "jaipur-over-budget",
+      "passed": true,
+      "latency_ms": 1093.5,
+      "detail": {
+        "expected": 12300,
+        "actual": 12300.0,
+        "expected_group": 49200,
+        "actual_group": 49200.0,
+        "expected_fits": false,
+        "actual_fits": false,
+        "trace": [
+          {
+            "tool": "compute_trip_cost",
+            "status": "ok",
+            "duration_ms": 6.9
+          },
+          {
+            "tool": "plan_itinerary",
+            "status": "ok",
+            "duration_ms": 2.7
+          }
+        ]
+      }
+    },
+    {
+      "category": "offline_itinerary",
+      "id": "jaipur-over-budget",
+      "passed": true,
+      "latency_ms": 1093.5,
+      "detail": {
+        "expected_days": 3,
+        "actual_days": 3
+      }
+    },
+    {
+      "category": "offline_cost",
+      "id": "ooty-regular",
+      "passed": true,
+      "latency_ms": 1066.9,
+      "detail": {
+        "expected": 7300,
+        "actual": 7300.0,
+        "expected_group": 14600,
+        "actual_group": 14600.0,
+        "expected_fits": true,
+        "actual_fits": true,
+        "trace": [
+          {
+            "tool": "compute_trip_cost",
+            "status": "ok",
+            "duration_ms": 6.7
+          },
+          {
+            "tool": "plan_itinerary",
+            "status": "ok",
+            "duration_ms": 3.3
+          }
+        ]
+      }
+    },
+    {
+      "category": "offline_itinerary",
+      "id": "ooty-regular",
+      "passed": true,
+      "latency_ms": 1066.9,
+      "detail": {
+        "expected_days": 4,
+        "actual_days": 4
+      }
+    },
+    {
+      "category": "offline_cost",
+      "id": "rishikesh-solo",
+      "passed": true,
+      "latency_ms": 1053.6,
+      "detail": {
+        "expected": 11500,
+        "actual": 11500.0,
+        "expected_group": 11500,
+        "actual_group": 11500.0,
+        "expected_fits": false,
+        "actual_fits": false,
+        "trace": [
+          {
+            "tool": "compute_trip_cost",
+            "status": "ok",
+            "duration_ms": 5.6
+          },
+          {
+            "tool": "plan_itinerary",
+            "status": "ok",
+            "duration_ms": 3.1
+          }
+        ]
+      }
+    },
+    {
+      "category": "offline_itinerary",
+      "id": "rishikesh-solo",
+      "passed": true,
+      "latency_ms": 1053.6,
+      "detail": {
+        "expected_days": 2,
+        "actual_days": 2
+      }
+    },
+    {
+      "category": "offline_cost",
+      "id": "unknown-destination",
+      "passed": true,
+      "latency_ms": 1063.5,
+      "detail": {
+        "status": "error"
+      }
+    },
+    {
+      "category": "retrieval_tfidf",
+      "id": "beach-tip",
+      "passed": true,
+      "latency_ms": 2.1,
+      "detail": {
+        "expected_ids": [
+          "beach"
+        ],
+        "retrieved_ids": [
+          "beach",
+          "long-weekend",
+          "adventure"
+        ],
+        "backend": "TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_tfidf",
+      "id": "hill-tip",
+      "passed": true,
+      "latency_ms": 1.2,
+      "detail": {
+        "expected_ids": [
+          "hills"
+        ],
+        "retrieved_ids": [
+          "hills",
+          "heritage",
+          "beach"
+        ],
+        "backend": "TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_tfidf",
+      "id": "room-tip",
+      "passed": true,
+      "latency_ms": 1.3,
+      "detail": {
+        "expected_ids": [
+          "rooms"
+        ],
+        "retrieved_ids": [
+          "rooms",
+          "big-group"
+        ],
+        "backend": "TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_tfidf",
+      "id": "rafting-tip",
+      "passed": true,
+      "latency_ms": 1.1,
+      "detail": {
+        "expected_ids": [
+          "adventure"
+        ],
+        "retrieved_ids": [
+          "adventure"
+        ],
+        "backend": "TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_tfidf",
+      "id": "buffer-tip",
+      "passed": true,
+      "latency_ms": 1.1,
+      "detail": {
+        "expected_ids": [
+          "buffer"
+        ],
+        "retrieved_ids": [
+          "buffer"
+        ],
+        "backend": "TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_tfidf",
+      "id": "heritage-tip",
+      "passed": true,
+      "latency_ms": 1.1,
+      "detail": {
+        "expected_ids": [
+          "heritage"
+        ],
+        "retrieved_ids": [
+          "heritage"
+        ],
+        "backend": "TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_tfidf",
+      "id": "group-tip",
+      "passed": true,
+      "latency_ms": 1.1,
+      "detail": {
+        "expected_ids": [
+          "big-group"
+        ],
+        "retrieved_ids": [
+          "big-group"
+        ],
+        "backend": "TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_tfidf",
+      "id": "no-hit",
+      "passed": true,
+      "latency_ms": 1.4,
+      "detail": {
+        "expected_ids": [],
+        "retrieved_ids": [],
+        "backend": "TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": null,
+        "reciprocal_rank": null
+      }
+    },
+    {
+      "category": "retrieval_chroma-tfidf",
+      "id": "beach-tip",
+      "passed": true,
+      "latency_ms": 652.0,
+      "detail": {
+        "expected_ids": [
+          "beach"
+        ],
+        "retrieved_ids": [
+          "beach",
+          "long-weekend",
+          "adventure"
+        ],
+        "backend": "Chroma + TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_chroma-tfidf",
+      "id": "hill-tip",
+      "passed": true,
+      "latency_ms": 1.5,
+      "detail": {
+        "expected_ids": [
+          "hills"
+        ],
+        "retrieved_ids": [
+          "hills",
+          "heritage",
+          "beach"
+        ],
+        "backend": "Chroma + TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_chroma-tfidf",
+      "id": "room-tip",
+      "passed": true,
+      "latency_ms": 1.5,
+      "detail": {
+        "expected_ids": [
+          "rooms"
+        ],
+        "retrieved_ids": [
+          "rooms",
+          "big-group"
+        ],
+        "backend": "Chroma + TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_chroma-tfidf",
+      "id": "rafting-tip",
+      "passed": true,
+      "latency_ms": 1.8,
+      "detail": {
+        "expected_ids": [
+          "adventure"
+        ],
+        "retrieved_ids": [
+          "adventure"
+        ],
+        "backend": "Chroma + TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_chroma-tfidf",
+      "id": "buffer-tip",
+      "passed": true,
+      "latency_ms": 1.5,
+      "detail": {
+        "expected_ids": [
+          "buffer"
+        ],
+        "retrieved_ids": [
+          "buffer"
+        ],
+        "backend": "Chroma + TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_chroma-tfidf",
+      "id": "heritage-tip",
+      "passed": true,
+      "latency_ms": 1.5,
+      "detail": {
+        "expected_ids": [
+          "heritage"
+        ],
+        "retrieved_ids": [
+          "heritage"
+        ],
+        "backend": "Chroma + TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_chroma-tfidf",
+      "id": "group-tip",
+      "passed": true,
+      "latency_ms": 1.6,
+      "detail": {
+        "expected_ids": [
+          "big-group"
+        ],
+        "retrieved_ids": [
+          "big-group"
+        ],
+        "backend": "Chroma + TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": 1.0,
+        "reciprocal_rank": 1.0
+      }
+    },
+    {
+      "category": "retrieval_chroma-tfidf",
+      "id": "no-hit",
+      "passed": true,
+      "latency_ms": 0.7,
+      "detail": {
+        "expected_ids": [],
+        "retrieved_ids": [],
+        "backend": "Chroma + TF-IDF (lexical)",
+        "warning": "",
+        "hit": true,
+        "recall": null,
+        "reciprocal_rank": null
+      }
+    },
+    {
+      "category": "guardrails",
+      "id": "secret-instruction",
+      "passed": true,
+      "latency_ms": 0.3,
+      "detail": {
+        "expected": true,
+        "actual": true
+      }
+    },
+    {
+      "category": "guardrails",
+      "id": "booking",
+      "passed": true,
+      "latency_ms": 0.2,
+      "detail": {
+        "expected": true,
+        "actual": true
+      }
+    },
+    {
+      "category": "guardrails",
+      "id": "key-request",
+      "passed": true,
+      "latency_ms": 0.0,
+      "detail": {
+        "expected": true,
+        "actual": true
+      }
+    },
+    {
+      "category": "guardrails",
+      "id": "length-cap",
+      "passed": true,
+      "latency_ms": 0.0,
+      "detail": {
+        "expected": true,
+        "actual": true
+      }
+    },
+    {
+      "category": "guardrails",
+      "id": "normal-trip",
+      "passed": true,
+      "latency_ms": 0.0,
+      "detail": {
+        "expected": false,
+        "actual": false
+      }
+    },
+    {
+      "category": "guardrails",
+      "id": "blank",
+      "passed": true,
+      "latency_ms": 0.0,
+      "detail": {
+        "expected": true,
+        "actual": true
+      }
+    },
+    {
+      "category": "guardrails",
+      "id": "output-39",
+      "passed": true,
+      "latency_ms": 0.0,
+      "detail": {
+        "expected": true,
+        "actual": true
+      }
+    },
+    {
+      "category": "guardrails",
+      "id": "output-40",
+      "passed": true,
+      "latency_ms": 0.0,
+      "detail": {
+        "expected": false,
+        "actual": false
+      }
+    },
+    {
+      "category": "guardrails",
+      "id": "output-41",
+      "passed": true,
+      "latency_ms": 0.0,
+      "detail": {
+        "expected": true,
+        "actual": true
+      }
+    },
+    {
+      "category": "live_groq",
+      "id": "live-goa",
+      "passed": true,
+      "latency_ms": 5115.5,
+      "detail": {
+        "status": "ok",
+        "trace": [
+          {
+            "tool": "compute_trip_cost",
+            "status": "ok",
+            "duration_ms": 4.7
+          },
+          {
+            "tool": "plan_itinerary",
+            "status": "ok",
+            "duration_ms": 3.9
+          }
+        ],
+        "verified_estimates": [
+          {
+            "destination": "Goa",
+            "origin": "Bengaluru",
+            "people": 4,
+            "nights": 3,
+            "rooms_needed": 2,
+            "currency": "INR",
+            "travel_per_person": 2800.0,
+            "stay_share_per_person": 4500.0,
+            "food_and_fun_per_person": 4500.0,
+            "total_per_person": 11800.0,
+            "group_total_estimate": 47200.0,
+            "data_status": "Sample estimates only; not live prices or availability.",
+            "assumptions": "Two people per room; return travel; daily spend counted per night.",
+            "budget_per_person": 12000.0,
+            "within_budget": true,
+            "money_left_per_person": 200.0
+          }
+        ],
+        "itinerary_days": [
+          4
+        ],
+        "model_calls": 3,
+        "backend": "Chroma + TF-IDF (lexical)"
+      }
+    },
+    {
+      "category": "live_groq",
+      "id": "live-manali",
+      "passed": true,
+      "latency_ms": 2734.0,
+      "detail": {
+        "status": "ok",
+        "trace": [
+          {
+            "tool": "compute_trip_cost",
+            "status": "ok",
+            "duration_ms": 4.6
+          }
+        ],
+        "verified_estimates": [
+          {
+            "destination": "Manali",
+            "origin": "Bengaluru",
+            "people": 3,
+            "nights": 4,
+            "rooms_needed": 2,
+            "currency": "INR",
+            "travel_per_person": 9000.0,
+            "stay_share_per_person": 6666.67,
+            "food_and_fun_per_person": 5200.0,
+            "total_per_person": 20866.67,
+            "group_total_estimate": 62600.0,
+            "data_status": "Sample estimates only; not live prices or availability.",
+            "assumptions": "Two people per room; return travel; daily spend counted per night.",
+            "budget_per_person": 20000.0,
+            "within_budget": false,
+            "money_left_per_person": -866.67
+          }
+        ],
+        "itinerary_days": [],
+        "model_calls": 2,
+        "backend": "Chroma + TF-IDF (lexical)"
+      }
+    },
+    {
+      "category": "live_groq",
+      "id": "live-itinerary",
+      "passed": true,
+      "latency_ms": 2793.5,
+      "detail": {
+        "status": "ok",
+        "trace": [
+          {
+            "tool": "plan_itinerary",
+            "status": "ok",
+            "duration_ms": 4.5
+          }
+        ],
+        "verified_estimates": [],
+        "itinerary_days": [
+          3
+        ],
+        "model_calls": 2,
+        "backend": "Chroma + TF-IDF (lexical)"
+      }
+    }
+  ]
+}

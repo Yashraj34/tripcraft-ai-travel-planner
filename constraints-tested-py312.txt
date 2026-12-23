@@ -1,0 +1,11 @@
+# Top-level versions observed in the verified Python 3.12 environment. Not a full transitive lock.
+streamlit==1.69.0
+langchain-groq==1.2.1
+langchain-core==1.9.6
+mcp==1.30.0
+pydantic==2.14.4
+python-dotenv==1.2.4
+scikit-learn==1.10.0
+chromadb==1.5.9
+pytest==9.2.0
+pytest-cov==7.1.0

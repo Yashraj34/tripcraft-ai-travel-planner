@@ -1,0 +1,7 @@
+[run]
+omit =
+    tests/*
+    download_model.py
+    trip_mcp_server.py
+[report]
+show_missing = True

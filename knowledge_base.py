@@ -1,0 +1,43 @@
+"""Sample travel tips adapted from Scaler Trip Buddy. Not live advisories."""
+TIPS = [('trip-cost',
+  'Trip cost per person = travel + stay share + daily spend x nights.',
+  {'topic': 'money'}),
+ ('rooms',
+  'One room fits 2 people, so rooms needed = people / 2, rounded up. Stay share = rooms x room '
+  'price x nights / people.',
+  {'topic': 'money'}),
+ ('buffer',
+  'Keep a 10% buffer on top of the total for surprises like a cab surge or a missed bus.',
+  {'topic': 'money'}),
+ ('splitting',
+  'Split shared costs (stay, cabs, fuel) equally. Personal shopping is never split.',
+  {'topic': 'money'}),
+ ('beach',
+  'Beach trips (Goa, Gokarna, Pondicherry): best November-February. In the monsoon '
+  '(June-September) many beach shacks and water sports close.',
+  {'topic': 'trip_type'}),
+ ('hills',
+  'Hill trips (Coorg, Ooty, Manali): best March-June and October. Avoid July-August: heavy rain '
+  'and landslides block hill roads. Carry a jacket even in summer.',
+  {'topic': 'trip_type'}),
+ ('heritage',
+  'Heritage trips (Hampi, Jaipur): best October-March. April-May afternoons cross 40°C, so explore '
+  'early in the morning.',
+  {'topic': 'trip_type'}),
+ ('adventure',
+  'Adventure trips (Rishikesh, Dandeli): river rafting runs October-June and closes in the '
+  'monsoon. Use licensed operators and always wear a life jacket.',
+  {'topic': 'trip_type'}),
+ ('book-early',
+  'Book trains and flights 30-60 days early; prices often double in the last week.',
+  {'topic': 'travel_tip'}),
+ ('weekdays', 'Weekday stays are often 20-30% cheaper than weekends.', {'topic': 'travel_tip'}),
+ ('long-weekend',
+  'Long weekends and New Year push Goa prices up sharply; book early or pick Gokarna instead.',
+  {'topic': 'travel_tip'}),
+ ('overnight',
+  "Overnight buses and trains save the cost of one night's stay.",
+  {'topic': 'travel_tip'}),
+ ('big-group',
+  'Groups bigger than 6: a villa or homestay is usually cheaper than many hotel rooms.',
+  {'topic': 'travel_tip'})]
