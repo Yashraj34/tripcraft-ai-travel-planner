@@ -60,27 +60,86 @@ def explicit_constraints(query):
         if destination is None:
             return fields, "Destination is not in the sample catalog. Choose one of the supported destinations."
         fields["place"] = destination
-    for field, units, maximum in (
-        ("people", r"people|persons?|travell?ers?|adults?|guests?", 20),
-        ("nights", r"nights?", 30),
+    # Recognise a supported direct route even without the word "from".
+    direct = re.search(r"(" + CITY_PATTERN + r")\s+to\s+(" + PLACE_PATTERN + r")", query, re.I)
+    if direct:
+        fields["origin"] = canonical_origin(direct.group(1))
+        fields["place"] = canonical_place(direct.group(2))
+    counts = {}
+    for field, units, maximum, minimum in (
+        ("people", r"people|persons?|travell?ers?|guests?", 20, 1),
+        ("adults", r"adults?", 20, 0),
+        ("children", r"children|child|kids?", 20, 0),
+        ("nights", r"nights?", 30, 1),
     ):
         matches = {_number(m.group(1)) for m in re.finditer(
             r"(?<![\w.])(" + COUNT + r")\s*[- ]?\s*(?:" + units + r")\b", query, re.I)}
-        if len(matches) > 1 or any(n != int(n) or not 1 <= n <= maximum for n in matches):
-            return fields, f"Please confirm {field}: choose a single whole number between 1 and {maximum}."
+        if len(matches) > 1 or any(n != int(n) or not minimum <= n <= maximum for n in matches):
+            return fields, f"Please confirm {field}: choose a single whole number between {minimum} and {maximum}."
         if matches:
-            fields[field] = int(next(iter(matches)))
-    # Budget means INR per person. Don't silently treat an explicitly group-wide
-    # budget as a per-person cap.
-    if re.search(r"\b(?:group|total|combined)\s+budget\b|\bbudget\b.{0,50}\b(?:for everyone|for the group|for all of us|in total)\b", query, re.I):
-        return fields, "Please enter the budget per person (not a group budget)."
-    amounts = {_number(m.group(1)) for m in re.finditer(
-        r"(?:\bbudget\s*(?:of|is|:|=)?\s*(?:INR\s*|Rs\.?\s*|₹\s*)?|₹\s*|\bINR\s*|\bRs\.?\s*)" + AMOUNT, query, re.I)}
-    if len(amounts) > 1 or any(not 0 <= n <= 10_000_000 for n in amounts):
-        return fields, "Please confirm a single INR budget per person between 0 and 10,000,000."
-    if amounts:
-        fields["budget_per_person"] = next(iter(amounts))
+            counts[field] = int(next(iter(matches)))
+    if "adults" in counts or "children" in counts:
+        # Don't assume an unnumbered family category contains zero travellers.
+        if (re.search(r"\b(?:children|child|kids?)\b", query, re.I) and "children" not in counts
+            or re.search(r"\badults?\b", query, re.I) and "adults" not in counts):
+            return fields, "Please confirm the number of adults and children, or give one total traveller count."
+        total = counts.get("adults", 0) + counts.get("children", 0)
+        if not 1 <= total <= 20 or ("people" in counts and counts["people"] != total):
+            return fields, "Please confirm the total number of travellers (adults + children), between 1 and 20."
+        counts["people"] = total
+        fields["family"] = "children" in counts
+    for field in ("people", "nights"):
+        if field in counts:
+            fields[field] = counts[field]
+
+    # Only explicit budget/currency amounts, with nearby scope labels. Bare
+    # multi-person budgets require confirmation; no silent per-person default.
+    amounts = {"group_budget": set(), "budget_per_person": set(), "budget_unspecified": set()}
+    budget_pattern = (
+        r"(?:(?:\b(?:(?:total|group|combined|per\s+person)\s+)*budget\s*(?:of|is|:|=)?\s*"
+        r"(?:per\s+person\s*|for\s+the\s+group\s*)?(?:INR\s*|Rs\.?\s*|₹\s*)?)|₹\s*|\bINR\s*|\bRs\.?\s*)" + AMOUNT
+    )
+    for match in re.finditer(budget_pattern, query, re.I):
+        prefix = match.group().lower()
+        after = query[match.end():match.end()+45]
+        # Scope words must be adjacent to the amount; don't borrow another
+        # amount's qualifier (e.g. "40k total, 10k each").
+        group = bool(re.search(r"\b(?:total|group|combined)\s+(?:(?:total|group|combined)\s+)*budget\b|\bbudget\s+for\s+the\s+group\b", prefix)
+                     or re.match(r"\s*(?:in\s+total|total\b|for\s+(?:the\s+group|everyone|all(?:\s+of\s+us)?|the\s+family)\b)", after, re.I))
+        person = bool(re.search(r"\bbudget\s+per\s+person\b|\bper\s+person\s+budget\b", prefix) or re.match(r"\s*(?:per\s+(?:person|travell?er|head)|each)\b", after, re.I))
+        if group and person:
+            return fields, "Please confirm whether the budget is for the whole group or per person."
+        key = "group_budget" if group else "budget_per_person" if person else "budget_unspecified"
+        amounts[key].add(_number(match.group(1)))
+    if any(len(values) > 1 or any(not 0 <= n <= 10_000_000 for n in values) for values in amounts.values()):
+        return fields, "Please confirm a single valid INR budget (0 to 10,000,000)."
+    for key, values in amounts.items():
+        if values:
+            fields[key] = next(iter(values))
+    if "budget_unspecified" in fields and ("group_budget" in fields or "budget_per_person" in fields):
+        return fields, "Please confirm one budget with its scope: total group budget or per person."
     return fields, None
+
+
+def budget_scope_answer(query):
+    """Recognise short clarifications like '3 nights, total budget'."""
+    group = bool(re.search(r"\b(?:total|group|combined)\s+budget\b|\bfor\s+(?:everyone|the group|all of us|the family)\b|\bin total\b", query, re.I)
+                 or re.fullmatch(r"\s*(?:total|group|whole group)\s*[.!]?\s*", query, re.I))
+    person = bool(re.search(r"\bper person\b|\beach\b", query, re.I))
+    return "group_budget" if group and not person else "budget_per_person" if person and not group else None
+
+
+def resolve_budget(fields):
+    """Normalise a group cap without silently assuming a budget scope."""
+    if "budget_unspecified" in fields and fields.get("people") == 1:
+        fields["budget_per_person"] = fields.pop("budget_unspecified")
+    if "group_budget" not in fields or not fields.get("people"):
+        return None
+    equivalent = fields["group_budget"] / fields["people"]
+    if "budget_per_person" in fields and abs(fields["budget_per_person"] - equivalent) > 0.005:
+        return "Please confirm one consistent budget: total group budget or per person."
+    fields["budget_per_person"] = equivalent
+    return None
 
 
 def argument_conflict(args, fields):

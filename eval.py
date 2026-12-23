@@ -103,6 +103,31 @@ async def run(live=False,semantic=False):
         start=perf_counter()
         blocked=check_output(text,estimate_exists) is not None
         add("guardrails","output-"+str(len(records)),blocked==expected,start,{"expected":expected,"actual":blocked})
+    # Deterministic beta scenarios: real MCP for complete structured trips;
+    # no provider access even if a production key happens to be configured.
+    class NoModel:
+        def bind_tools(self, tools):
+            raise AssertionError("Clarification cases must not call an LLM")
+
+    for c in cases.get("clarification", []):
+        start=perf_counter()
+        history=[]
+        details=[]
+        for step in c["steps"]:
+            r=await chat(step["query"],history=history,model=NoModel(),semantic=False)
+            d=r.estimates[0] if r.estimates else {}
+            passed=(r.status==step["status"] and r.model_calls==0
+                    and all(x in r.text for x in step.get("contains",[]))
+                    and all(d.get(k)==v for k,v in step.get("expected",{}).items()))
+            if step["status"] in ("error","clarify"):
+                passed=passed and not r.trace and not r.estimates
+            if "days" in step:
+                passed=passed and bool(r.itineraries) and len(r.itineraries[0]["days"])==step["days"]
+            details.append({"status":r.status,"passed":passed,"reason":r.reason,
+                            "model_calls":r.model_calls,"estimate":d,"trace":r.trace})
+            history.extend([{"role":"user","content":step["query"]},
+                            {"role":"assistant","content":r.text,"pending_trip":r.pending_trip}])
+        add("offline_clarification",c["id"],all(x["passed"] for x in details),start,{"steps":details})
     if live:
         key=bool(os.getenv("GROQ_API_KEY"))
         for c in cases["live"]:

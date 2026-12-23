@@ -46,7 +46,7 @@ def test_conflicting_tool_arguments_can_recover():
     ("Calculate Goa for 0 people, 3 nights.", "people"),
     ("Calculate Goa for 4 people, 31 nights.", "nights"),
     ("Calculate Goa for 2.5 people, 3 nights.", "people"),
-    ("Calculate Goa for 4 people, 3 nights, group budget INR 30,000.", "per person"),
+    ("Calculate Goa for 4 people, 3 nights, budget INR 30,000 each and INR 40,000 each.", "budget"),
 ])
 def test_invalid_or_ambiguous_explicit_request_before_llm(query,message):
     r = asyncio.run(chat(query, model=FakeModel([]), semantic=False))
@@ -57,7 +57,7 @@ def test_invalid_or_ambiguous_explicit_request_before_llm(query,message):
 @pytest.mark.parametrize("query,expected", [
     ("3-night trip from Bombay to Goa for four people with ₹15,000 per person",
      {"place":"Goa","origin":"Mumbai","nights":3,"people":4,"budget_per_person":15000}),
-    ("Goa trip from New Delhi for 2 travellers, 3 nights, budget 15k",
+    ("Goa trip from New Delhi for 2 travellers, 3 nights, budget 15k each",
      {"place":"Goa","origin":"Delhi NCR","nights":3,"people":2,"budget_per_person":15000}),
     ("Estimate from Noida to Puducherry for 2 nights and 2 people",
      {"place":"Pondicherry","origin":"Delhi NCR","nights":2,"people":2}),
@@ -83,8 +83,8 @@ def test_cost_request_with_only_itinerary_is_partial():
 
 
 @pytest.mark.parametrize("query,prose", [
-    ("How much is a trip from Mumbai to Goa?","The trip costs 25000."),
-    ("Calculate a trip from Mumbai to Goa.","It will come to about twenty-five thousand."),
+    ("How much is a trip from Mumbai to Goa for 4 people and 3 nights?","The trip costs 25000."),
+    ("Calculate a trip from Mumbai to Goa for 4 people and 3 nights.","It will come to about twenty-five thousand."),
 ])
 def test_no_unverified_price_in_explicit_cost_query(query,prose):
     r=asyncio.run(chat(query,model=FakeModel([AIMessage(content=prose)]),semantic=False))
@@ -93,7 +93,7 @@ def test_no_unverified_price_in_explicit_cost_query(query,prose):
 
 
 def test_plan_only_request_without_itinerary_is_error():
-    r=asyncio.run(chat("Create an itinerary for Goa.",model=FakeModel([AIMessage(content="Enjoy your holiday!")]),semantic=False))
+    r=asyncio.run(chat("Create an itinerary for Goa for 3 nights.",model=FakeModel([AIMessage(content="Enjoy your holiday!")]),semantic=False))
     assert r.status=="error" and "No verified itinerary" in r.text
 
 

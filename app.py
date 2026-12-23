@@ -72,8 +72,12 @@ def plan_text(reply):
         ])
         if "within_budget" in d:
             label = "Remaining" if d["within_budget"] else "Over budget"
-            lines.extend([f'- Budget per person: {rupees(d["budget_per_person"])}',
-                          f'- {label} per person: {rupees(abs(d["money_left_per_person"]))}'])
+            if "group_budget" in d:
+                lines.extend([f'- Group budget: {rupees(d["group_budget"])} total',
+                              f'- {label} for the group: {rupees(abs(d["group_budget_remaining"]))}'])
+            else:
+                lines.extend([f'- Budget per person: {rupees(d["budget_per_person"])}',
+                              f'- {label} per person: {rupees(abs(d["money_left_per_person"]))}'])
         lines.extend([d["assumptions"], d["data_status"], ""])
     for plan in reply.itineraries:
         lines.append(f'## {plan["origin"]} to {plan["destination"]}: {len(plan["days"])}-day itinerary ({plan["pace"]})')
@@ -97,7 +101,11 @@ def show_budget(d):
                 st.success(f"Within budget · {amount} remaining per person")
             else:
                 st.warning(f"Over budget · {amount} extra per person")
-            st.caption(f'Your budget: {rupees(d["budget_per_person"])} per person')
+            if "group_budget" in d:
+                group_label = "remaining" if d["within_budget"] else "over budget"
+                st.caption(f'Group budget: {rupees(d["group_budget"])} total · {rupees(abs(d["group_budget_remaining"]))} {group_label} for the group.')
+            else:
+                st.caption(f'Your budget: {rupees(d["budget_per_person"])} per person')
             if d["within_budget"] and d["money_left_per_person"] > 0:
                 st.caption("Keep the remaining amount for optional upgrades or unexpected expenses. Raising your budget does not change the sample trip cost.")
             elif not d["within_budget"]:
@@ -229,7 +237,7 @@ with chat_tab:
                 reply = asyncio.run(chat(query, st.session_state.history, default_origin=origin))
         remember(reply)
         st.session_state.history = (st.session_state.history + [{"role": "user", "content": safe},
-            {"role": "assistant", "content": reply.text}])[-20:]
+            {"role": "assistant", "content": reply.text, "pending_trip": reply.pending_trip}])[-20:]
         st.rerun()
 
 if developer_mode:

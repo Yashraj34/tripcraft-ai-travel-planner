@@ -110,3 +110,17 @@ def test_disabling_developer_flag_removes_previously_enabled_evidence(monkeypatc
     assert not any(t.label == "Developer mode" for t in app.toggle)
     assert [t.label for t in app.tabs] == ["Trip planner", "AI assistant"]
     assert not any(b.label == "Export request report" for b in app.get("download_button"))
+
+
+def test_beta_clarification_session_and_verified_group_plan(monkeypatch):
+    app = make_app(monkeypatch, ai=True)
+    app.chat_input[0].set_value("2 adult and 2 children wan to travvel dehli to amritsar with budget 40000").run()
+    assert not app.exception
+    assert app.session_state.latest.status == "clarify"
+    assert app.session_state.history[-1]["pending_trip"]["fields"]["people"] == 4
+    app.chat_input[0].set_value("3 nights, total budget").run()
+    assert not app.exception
+    result = app.session_state.last_plan
+    assert result.estimates[0]["group_total_estimate"] == 30800
+    assert result.estimates[0]["group_budget_remaining"] == 9200
+    assert any("Group budget: ₹40,000.00 total" in x.value for x in app.caption)

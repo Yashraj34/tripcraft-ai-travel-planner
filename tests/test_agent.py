@@ -29,7 +29,7 @@ def test_agent_tool_round_trip():
 
 def test_repeat_limit():
     m=FakeModel([tool("compute_trip_cost",ARGS),tool("compute_trip_cost",ARGS,"call2")])
-    r=asyncio.run(chat("Goa cost",model=m,semantic=False))
+    r=asyncio.run(chat("Goa cost for 4 people, 3 nights",model=m,semantic=False))
     assert r.status=="limited" and len(r.trace)==1
 
 def test_unknown_tool():
@@ -76,7 +76,7 @@ def test_explicit_combined_request_completes_missing_itinerary():
 
 def test_cost_only_does_not_add_itinerary():
     m=FakeModel([tool("compute_trip_cost",ARGS), AIMessage(content="Estimate complete.")])
-    r=asyncio.run(chat("Calculate Goa cost, no itinerary",model=m,semantic=False))
+    r=asyncio.run(chat("Calculate Goa cost for 4 people, 3 nights, no itinerary",model=m,semantic=False))
     assert r.status=="ok" and not r.itineraries
     assert [x["tool"] for x in r.trace]==["compute_trip_cost"]
 

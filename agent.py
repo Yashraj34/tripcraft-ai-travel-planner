@@ -9,14 +9,15 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import time
 from dataclasses import dataclass, field, asdict
+from decimal import Decimal
 from functools import wraps
 from guardrails import check_input, check_output, permitted_tool, MAX_STEPS, MAX_TOOL_CALLS
 from mcp_client import connect, call
 from rag import get_retrieval
-from tools_core import TripRequest
+from tools_core import TripRequest, money
 from itinerary import ItineraryRequest
 from catalog import ORIGIN, canonical_origin, origins
-from request_constraints import CITY_PATTERN, explicit_constraints, argument_conflict
+from request_constraints import CITY_PATTERN, explicit_constraints, argument_conflict, budget_scope_answer, resolve_budget
 from settings import MODEL_TIMEOUT, REQUEST_TIMEOUT, MAX_OUTPUT
 from telemetry import request_id, millis, event
 
@@ -49,6 +50,8 @@ class Reply:
     request_id: str = ""
     latency_ms: float = 0.0
     model_calls: int = 0
+    pending_trip: dict | None = None  # session-only, structured clarification state
+    reason: str = ""  # non-content diagnostic code
     def public_dict(self):
         return asdict(self)
 
@@ -60,15 +63,15 @@ def observed(fn):
         try:
             result=await asyncio.wait_for(fn(*args,**kwargs),timeout=REQUEST_TIMEOUT)
         except asyncio.TimeoutError:
-            result=Reply("Request timed out. Try again or use the no-key planner.",status="error")
+            result=Reply("Request timed out. Try again or use the no-key planner.",status="error",reason="request_timeout")
         except Exception as exc:
             # Type only: error messages may include credentials or user text.
             event("request_failure",rid=rid,status="error",error_type=type(exc).__name__)
-            result=Reply("A dependency or service failed. Check setup and use the no-key planner if needed.",status="error")
+            result=Reply("A dependency or service failed. Check setup and use the no-key planner if needed.",status="error",reason="dependency_failure")
         result.request_id=rid
         result.latency_ms=millis(start)
         event(fn.__name__,rid=rid,status=result.status,duration_ms=result.latency_ms,
-              tool_calls=len(result.trace),model_calls=result.model_calls,retrieval=result.retrieval)
+              tool_calls=len(result.trace),model_calls=result.model_calls,retrieval=result.retrieval,reason=result.reason)
         return result
     return wrapper
 
@@ -87,7 +90,11 @@ def format_estimate(data):
     )
     if "within_budget" in data:
         difference = data["money_left_per_person"]
-        msg += f'\n- Budget: ₹{data["budget_per_person"]:,.2f} per person'
+        if "group_budget" in data:
+            msg += f'\n- Group budget: ₹{data["group_budget"]:,.2f} total (approximately ₹{data["budget_per_person"]:,.2f} per person)'
+            msg += f'\n- Group budget difference: ₹{abs(data["group_budget_remaining"]):,.2f} {"remaining" if data["within_budget"] else "over budget"} for the group.'
+        else:
+            msg += f'\n- Budget: ₹{data["budget_per_person"]:,.2f} per person'
         if data["within_budget"]:
             msg += f'\n- Within budget by ₹{difference:,.2f} per person.'
         else:
@@ -129,19 +136,38 @@ async def _tool(session,name,args,trace):
 
 @observed
 async def estimate(request: TripRequest, semantic=False, pace="balanced", backend=None):
+    return await _estimate(request, semantic, pace, backend)
+
+
+async def _estimate(request, semantic=False, pace="balanced", backend=None, *,
+                    include_itinerary=True, group_budget=None, family=False):
+    """Use the same verified MCP path for a form or a clarified structured request."""
     trace=[]
     async with connect() as session:
         data=await _tool(session,"compute_trip_cost",request.model_dump(),trace)
-        plan=await _tool(session,"plan_itinerary",ItineraryRequest(place=request.place,origin=request.origin,
-                    nights=request.nights,pace=pace).model_dump(),trace) if "error" not in data else {"error":"Unknown destination"}
+        plan=None
+        if include_itinerary and "error" not in data:
+            plan=await _tool(session,"plan_itinerary",ItineraryRequest(place=request.place,origin=request.origin,
+                        nights=request.nights,pace=pace).model_dump(),trace)
     retrieval=await asyncio.to_thread(get_retrieval,request.place,3,backend or ("minilm" if semantic else "tfidf"))
-    status = "error" if "error" in data else "partial" if "error" in plan else "ok"
+    if "error" not in data:
+        if family:
+            data["assumptions"] += " Children are counted as travellers at the same sample rates; no child-specific fares."
+        if group_budget is not None:
+            # Compare the exact group cost, not rounded per-person estimates.
+            remaining=money(Decimal(str(group_budget))-Decimal(str(data["group_total_estimate"])))
+            data.update(group_budget=group_budget, group_budget_remaining=float(remaining),
+                        within_budget=remaining>=0, money_left_per_person=float(money(remaining/request.people)))
+    status = "error" if "error" in data else "partial" if plan is not None and "error" in plan else "ok"
     text = format_estimate(data)
+    itineraries=[plan] if plan is not None and "error" not in plan else []
+    if itineraries:
+        text += "\n\n" + verified_sections([],itineraries)[0]
     if status == "partial":
         text += "\n\nThe itinerary tool failed. Your verified cost is available; retry the itinerary."
     return Reply(text,tips=retrieval.tips,trace=trace,
                  estimates=[] if "error" in data else [data],status=status,
-                 retrieval=retrieval.backend,itineraries=[] if "error" in plan else [plan],
+                 retrieval=retrieval.backend,itineraries=itineraries,
                  retrieval_warning=retrieval.warning)
 
 def make_model():
@@ -200,10 +226,61 @@ async def chat(query: str,history=None,model=None,semantic=None,backend=None,def
     # Never pass blocked history as new instructions. Keep just six recent messages.
     history=[m for m in (history or [])[-6:] if m.get("role") in ("user","assistant")
              and not check_input(str(m.get("content","")))]
-    # Validate common explicit fields before asking the LLM to use tools.
-    fields, clarification = explicit_constraints(query)
-    if clarification:
-        return Reply(clarification, status="error")
+    # Only the immediately preceding clarification can carry structured fields.
+    prior=history[-1].get("pending_trip") if history and history[-1]["role"]=="assistant" else None
+    fields, problem = explicit_constraints(query)
+    if problem:
+        return Reply(problem, status="error", pending_trip=prior, reason="invalid_trip_input")
+    cost_intent=wants_cost(query)
+    itinerary_intent=wants_itinerary(query)
+    pace="relaxed" if re.search(r"\brelaxed\b",query,re.I) else "balanced"
+    if prior and (re.search(r"\b(?:new trip|start over|different trip)\b",query,re.I) or
+                  any(k in fields and k in prior["fields"] and fields[k]!=prior["fields"][k] for k in ("origin","place"))):
+        prior=None
+    if prior:
+        merged=dict(prior["fields"])
+        budget_keys=("budget_unspecified","budget_per_person","group_budget")
+        if any(k in fields for k in budget_keys):
+            for k in (*budget_keys,"budget_required"):
+                merged.pop(k,None)
+        # This reply can specify the scope of a previously ambiguous amount.
+        scope=budget_scope_answer(query)
+        if scope and "budget_unspecified" in merged and not any(k in fields for k in budget_keys):
+            merged[scope]=merged.pop("budget_unspecified")
+        merged.update(fields)
+        fields=merged
+        cost_intent=cost_intent or prior["cost"]
+        itinerary_intent=itinerary_intent or prior["itinerary"]
+        pace=prior["pace"] if not re.search(r"\b(?:balanced|relaxed)\b",query,re.I) else pace
+    cost_intent=cost_intent or any(k in fields for k in ("budget_unspecified","budget_per_person","group_budget"))
+    budget_problem=resolve_budget(fields)
+    if budget_problem:
+        # Keep route/count context, but ask for a replacement budget.
+        fields={k:v for k,v in fields.items() if k not in ("budget_unspecified","budget_per_person","group_budget")}
+        fields["budget_required"]=True
+        return Reply(budget_problem, status="clarify", reason="conflicting_budget",
+                     pending_trip={"fields":fields,"cost":True,"itinerary":itinerary_intent,"pace":pace})
+    questions=[]
+    if cost_intent or itinerary_intent:
+        if "place" not in fields:
+            questions.append("Which supported destination are you visiting?")
+        if cost_intent and "people" not in fields:
+            questions.append("How many travellers in total (adults + children)?")
+        if "nights" not in fields:
+            questions.append("How many nights will you stay? (For example, 3 nights.)")
+        if cost_intent and "budget_unspecified" in fields:
+            questions.append("Is the budget for the whole group or per person? (For example, total budget.)")
+        if cost_intent and fields.get("budget_required"):
+            questions.append("Please enter the corrected amount and scope (for example, total budget INR 40000).")
+    if questions:
+        # Store only structured fields, not a second copy of raw user text.
+        pending_fields=dict(fields)
+        if "group_budget" in pending_fields and fields.get("people"):
+            pending_fields.pop("budget_per_person",None)
+        prefix=f"I have {fields['people']} travellers. " if "people" in fields else ""
+        return Reply(prefix+"Please clarify before I calculate your trip:\n\n"+"\n".join("- "+q for q in questions),
+                     status="clarify", reason="missing_trip_details",
+                     pending_trip={"fields":pending_fields,"cost":cost_intent,"itinerary":itinerary_intent,"pace":pace})
     default_origin=canonical_origin(default_origin) or ORIGIN
     previous_origin=None
     for message in reversed(history):
@@ -215,16 +292,26 @@ async def chat(query: str,history=None,model=None,semantic=None,backend=None,def
     fallback_origin=fields.get("origin") or previous_origin or default_origin
     # A model is not allowed to silently change the current route's origin.
     fields.setdefault("origin", fallback_origin)
+    selected_backend=backend or ("minilm" if semantic is True else "tfidf" if semantic is False else None)
+    if cost_intent and (prior or fields.get("family") or "group_budget" in fields):
+        request=TripRequest(**{k:v for k,v in fields.items()
+                              if k in ("place","origin","people","nights","budget_per_person")})
+        result=await _estimate(request, pace=pace, backend=selected_backend,
+                               include_itinerary=itinerary_intent, group_budget=fields.get("group_budget"),
+                               family=fields.get("family",False))
+        result.reason="structured_trip"
+        return result
+    # Metadata used by clarification must not be compared against tool schemas.
+    fields={k:v for k,v in fields.items() if k in ("place","origin","people","nights","budget_per_person")}
     retrieval_query=" ".join([str(m.get("content",""))[:500] for m in history if m["role"]=="user"]+[query])
     llm_base=model if model is not None else make_model()
-    selected_backend=backend or ("minilm" if semantic is True else "tfidf" if semantic is False else None)
     retrieval=await asyncio.to_thread(get_retrieval,retrieval_query,3,selected_backend)
     trace,estimates,itineraries,seen=[],[],[],set()
     model_calls=0
-    def finish(text,status="ok"):
+    def finish(text,status="ok",reason=""):
         return Reply(text[:MAX_OUTPUT],tips=retrieval.tips,trace=trace,estimates=estimates,
                      status=status,retrieval=retrieval.backend,itineraries=itineraries,
-                     retrieval_warning=retrieval.warning,model_calls=model_calls)
+                     retrieval_warning=retrieval.warning,model_calls=model_calls,reason=reason)
     async with connect() as session:
         tools=(await session.list_tools()).tools
         schema=[{"type":"function","function":{"name":t.name,"description":t.description or "",
@@ -245,9 +332,10 @@ async def chat(query: str,history=None,model=None,semantic=None,backend=None,def
                 model_calls += exc.attempts
                 notice = ("AI rate limit reached. Wait and retry, or use the no-key Trip planner."
                           if exc.rate_limited else "The AI service did not respond successfully. Use the no-key planner or retry later.")
+                reason="rate_limit" if exc.rate_limited else "model_failure"
                 if estimates or itineraries:
-                    return finish("\n\n".join(verified_sections(estimates,itineraries)+[notice]),"partial")
-                return finish(notice,"error")
+                    return finish("\n\n".join(verified_sections(estimates,itineraries)+[notice]),"partial",reason)
+                return finish(notice,"error",reason)
             messages.append(response)
             calls=response.tool_calls
             if not calls:
@@ -260,7 +348,7 @@ async def chat(query: str,history=None,model=None,semantic=None,backend=None,def
                 # Explicit combined request: finish the missing itinerary using the
                 # confirmed single destination/nights, rather than inventing inputs.
                 partial_notice = ""
-                if wants_itinerary(query) and estimates:
+                if itinerary_intent and estimates:
                     confirmed={(data["origin"],data["destination"],data["nights"]) for data in estimates}
                     planned={(plan["origin"],plan["destination"],plan["nights"]) for plan in itineraries}
                     missing=confirmed-planned
@@ -282,9 +370,9 @@ async def chat(query: str,history=None,model=None,semantic=None,backend=None,def
                                 partial_notice="The itinerary tool failed. The verified estimate is available; retry the itinerary."
                         else:
                             partial_notice="An itinerary could not be completed. Please confirm one route and duration."
-                if wants_cost(query) and not estimates:
+                if cost_intent and not estimates:
                     partial_notice = "No verified cost was calculated. Please confirm destination, travellers, nights and budget in Trip planner."
-                if wants_itinerary(query) and not itineraries and not partial_notice:
+                if itinerary_intent and not itineraries and not partial_notice:
                     partial_notice = "No verified itinerary was calculated. Please confirm destination and nights in Trip planner."
                 if estimates or itineraries:
                     sections = verified_sections(estimates, itineraries)
@@ -292,7 +380,7 @@ async def chat(query: str,history=None,model=None,semantic=None,backend=None,def
                         sections.append(partial_notice)
                     return finish("\n\n".join(sections),"partial" if partial_notice else "ok")
                 if partial_notice:
-                    return finish(partial_notice,"error")
+                    return finish(partial_notice,"error","missing_verified_result")
                 if not content:
                     return finish("No answer was generated. Please clarify your travel question.","error")
                 return finish(content)

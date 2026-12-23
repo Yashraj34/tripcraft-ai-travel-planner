@@ -85,12 +85,12 @@ def test_secret_guard_output():
 
 def test_agent_unsupported_price():
     m=FakeModel([AIMessage(content="It costs INR 12345")])
-    r=asyncio.run(chat("Goa costs?",model=m,semantic=False))
+    r=asyncio.run(chat("Goa costs for 4 people and 3 nights?",model=m,semantic=False))
     assert r.status=="blocked" and not r.estimates
 
 def test_agent_invalid_then_recover():
     m=FakeModel([tool("compute_trip_cost",ARGS|{"people":0}),AIMessage(content="Please specify travellers.")])
-    r=asyncio.run(chat("Estimate Goa",model=m,semantic=False))
+    r=asyncio.run(chat("Estimate Goa for 4 people, 3 nights",model=m,semantic=False))
     assert r.trace[0]["status"]=="error" and not r.estimates
     assert r.status=="error"
 

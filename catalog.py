@@ -11,7 +11,7 @@ ORIGINS = (
 )
 ORIGIN_ALIASES = {
     "bangalore": "Bengaluru",
-    "delhi": "Delhi NCR", "new delhi": "Delhi NCR", "ncr": "Delhi NCR",
+    "delhi": "Delhi NCR", "dehli": "Delhi NCR", "new delhi": "Delhi NCR", "ncr": "Delhi NCR",
     "noida": "Delhi NCR", "gurgaon": "Delhi NCR", "gurugram": "Delhi NCR",
     "bombay": "Mumbai", "madras": "Chennai", "calcutta": "Kolkata",
 }
